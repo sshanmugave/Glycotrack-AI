@@ -1,7 +1,8 @@
 # GlycoTrack-AI
 
 **Repository:** https://github.com/sshanmugave/Glycotrack-AI  
-**Live Demo URL:** `<YOUR_VERCEL_FRONTEND_URL>` *(configure after Vercel + Render deployment)*
+**Live Frontend (Vercel):** https://glycotrack-ai.vercel.app  
+**Backend API (Render):** https://glycotrack-ai-backend.onrender.com
 
 GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) diabetes self-management web application designed to help users organize, track, and visualize their daily health logs, medications, physical activities, doctor appointments, personal health notes, and educational trend summaries.
 
@@ -26,7 +27,7 @@ GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) 
 13. [Screenshots](#13-screenshots)
 14. [Known Limitations](#14-known-limitations)
 15. [Future Improvements](#15-future-improvements)
-16. [AI / Code0 Development Context & Role Workflows](#16-ai--code0-development-context--role-workflows)
+16. [AI Development Disclosure & Code0 Status](#16-ai-development-disclosure--code0-status)
 17. [Production Deployment Guide (Atlas, Render & Vercel)](#17-production-deployment-guide-atlas-render--vercel)
 
 ---
@@ -398,14 +399,11 @@ npm --prefix client run build
 
 ## 13. Screenshots
 
-Capture screenshots from a running local browser session into `docs/screenshots/` before final submission if desired (note: automated Chrome DevTools capture could not attach in the verification environment because Chrome remote debugging was not enabled on `chrome://inspect/#remote-debugging`):
-- `docs/screenshots/login.png` — Minimal Login Page (`Sign in`)
-- `docs/screenshots/admin-console.png` — Admin User Provisioning & Directory (`/admin`)
-- `docs/screenshots/dashboard.png` — Patient Dashboard with KPIs, Date-Range Selector & Glucose Trend Chart
-- `docs/screenshots/glucose-tracking.png` — Glucose Tracking, Filters & Modal Entry
-- `docs/screenshots/health-notes.png` — Personal Health Notes CRUD
-- `docs/screenshots/reports.png` — Date-Filtered Summary Preview & PDF Export
-- `docs/screenshots/doctor-dashboard.png` — Doctor Telemedicine Overview
+Screenshots are **not currently included** in this repository (`docs/screenshots/` contains no captured `.png` files, and automated Chrome DevTools capture could not run in the verification environment because Chrome remote debugging was not enabled on `chrome://inspect/#remote-debugging`).
+
+To inspect the live application UI directly:
+- **Deployed Frontend:** https://glycotrack-ai.vercel.app
+- **Local Development:** Follow Sections 8–10 and open `http://localhost:3000/login` in your browser.
 
 ---
 
@@ -416,7 +414,8 @@ Capture screenshots from a running local browser session into `docs/screenshots/
 - **Daily Medication Schedule Entries**: Medications are logged per scheduled date entry rather than auto-generating recurring future calendar rows via a background cron job.
 - **Image Uploads Stored Inline**: Optional meal photos are stored as bounded base64 strings in MongoDB (`<= 2MB`) rather than external object storage (e.g., S3 / Cloudinary).
 - **Video Consultations**: Telemedicine video calls embed external Jitsi Meet (`meet.jit.si`) rooms via iframe and require internet access and browser camera/microphone permissions.
-- **Automated Frontend Component Tests & Live Browser E2E**: Automated test coverage currently covers the Express/MongoDB backend APIs (`Jest` + `Supertest`); live Chrome browser verification requires Google Chrome with remote debugging enabled (`chrome://inspect/#remote-debugging`) or a local headless Playwright/Puppeteer browser runner.
+- **Automated Frontend Component Tests & Live Browser Automation**: Automated test coverage currently covers the Express/MongoDB backend APIs (`Jest` + `Supertest`, `29/29` tests); interactive frontend UI tests and automated Chrome screenshots are not included in this repository.
+- **Code0 Assessment Activity Requirement**: Genuine Code0 VS Code extension activities (`3–5` required) have not been verified/completed (`0` completed). See Section 16 and [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md).
 
 ---
 
@@ -430,9 +429,11 @@ Capture screenshots from a running local browser session into `docs/screenshots/
 
 ---
 
-## 16. AI / Code0 Development Context & Role Workflows
+## 16. AI Development Disclosure & Code0 Status
 
-For an accurate breakdown of the verified engineering activities performed on this repository (and transparent notes on the local `.openrouter-pkce` artifact vs. unverified/not-run Code0 VS Code extension sessions), see [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md).
+- **Documented AI-Assisted Engineering Work:** See [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md) for a factual record of the IDE coding-agent work performed on this project (layered backend refactoring, Mongoose models, JWT + bcrypt + RBAC admin provisioning pipeline, UI redesign, cleanup, and deployment configuration).
+- **Independently Reviewed & Verified Work:** Backend API contracts, data isolation, privilege-escalation guards, and validation were independently verified by automated Jest + Supertest suites (`29/29` passing), the React production build (`npm --prefix client run build`), MongoDB Atlas health/seeding verification, and manual owner Chrome login testing across Admin, Doctor, and Patient accounts.
+- **Code0 VS Code Extension Requirement (Incomplete):** Genuine usage of the **Code0 VS Code extension** has **not** been verified in this workspace (`0` verified Code0 activities). Other AI tooling used during development is **not** represented as Code0, and the assessment's `3–5` Code0 activity requirement currently remains **incomplete**.
 
 ### End-to-End Role Workflows
 1. **System Admin (`/admin`)**: Signs in at `/login` → views user directory and counts → creates/edits Patient & Doctor accounts (`POST`/`PUT /api/admin/users`) → removes accounts safely with cascading data cleanup (self-deletion blocked).
@@ -465,8 +466,8 @@ Deploy services in this exact order: **MongoDB Atlas → Render (Backend) → Ve
    - `MONGODB_URI=<your-atlas-connection-string>`
    - `JWT_SECRET=<generate-a-strong-random-32+-char-secret>`
    - `JWT_EXPIRES_IN=7d`
-   - `CLIENT_URL=https://<your-frontend>.vercel.app` *(update immediately after Step C)*
-4. Deploy and verify `https://<your-render-service>.onrender.com/api/health` returns `{"status":"ok","database":"connected"}`.
+   - `CLIENT_URL=https://glycotrack-ai.vercel.app`
+4. Deploy and verify `https://glycotrack-ai-backend.onrender.com/api/health` returns `{"status":"ok","database":"connected"}`.
 5. **Provision First Production Admin** (since `seed.js` and public signup are disabled in production): connect via `mongosh` or a one-off Render shell script using `User.create` / bcrypt hash with a strong password, or temporarily run an explicit admin creation script using a non-default email/password.
 
 ### Step C — Vercel (React Frontend)
@@ -478,10 +479,10 @@ Deploy services in this exact order: **MongoDB Atlas → Render (Backend) → Ve
    - **Output Directory:** `dist`
    - **SPA Routing:** Included via [client/vercel.json](./client/vercel.json) (`/(.*) -> /index.html`), ensuring page refresh (`F5`) on `/admin`, `/doctor`, or `/glucose` never returns `404`.
 3. Add Environment Variable in Vercel:
-   - `VITE_API_URL=https://<your-render-service>.onrender.com/api`
-4. Deploy, copy your Vercel `https://<your-app>.vercel.app` origin, set it as `CLIENT_URL` on Render (Step B), and redeploy Render if needed.
+   - `VITE_API_URL=https://glycotrack-ai-backend.onrender.com/api`
+4. Deploy, copy your Vercel `https://glycotrack-ai.vercel.app` origin, set it as `CLIENT_URL` on Render (Step B), and redeploy Render if needed.
 
 ### Step D — Post-Deployment Smoke Checks
-1. Verify `GET https://<your-render-service>.onrender.com/api/health` returns `200` (`database: "connected"`).
-2. Verify direct browser refresh (`F5`) on `https://<your-app>.vercel.app/login` and authenticated subroutes (`/admin`, `/doctor`, `/glucose`) loads without `404`.
-3. Confirm in DevTools Network tab that requests go to `https://<your-render-service>.onrender.com/api/...` without CORS errors.
+1. Verify `GET https://glycotrack-ai-backend.onrender.com/api/health` returns `200` (`database: "connected"`).
+2. Verify direct browser refresh (`F5`) on `https://glycotrack-ai.vercel.app/login` and authenticated subroutes (`/admin`, `/doctor`, `/glucose`) loads without `404`.
+3. Confirm in DevTools Network tab that requests go to `https://glycotrack-ai-backend.onrender.com/api/...` without CORS errors.
