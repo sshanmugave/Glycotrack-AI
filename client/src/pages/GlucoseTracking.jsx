@@ -2,7 +2,7 @@
 // GlycoTrack AI - Glucose Tracking Page
 // ============================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -15,311 +15,679 @@ import {
   Legend,
   Filler,
 } from 'chart.js';
-import { Droplets, Plus, Trash2, AlertTriangle, TrendingUp } from 'lucide-react';
+import {
+  Droplets,
+  Plus,
+  Trash2,
+  Edit3,
+  Search,
+  Hash,
+  TrendingUp,
+  Target,
+  AlertTriangle,
+} from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
-import LoadingSpinner from '../components/LoadingSpinner';
-import { useAuth } from '../context/AuthContext';
+import ErrorBanner from '../components/ErrorBanner';
+import EmptyState from '../components/EmptyState';
+import ConfirmModal from '../components/ConfirmModal';
+import {
+  Button,
+  Input,
+  Select,
+  Textarea,
+  Card,
+  CardHeader,
+  StatCard,
+  Badge,
+  Modal,
+  Table,
+  TableHead,
+  TableBody,
+  TableRow,
+  TableHeader,
+  TableCell,
+  PageHeader,
+  PageSkeleton,
+} from '../components/ui';
 import { glucoseService } from '../services/glucoseService';
-import { formatDateTime, getGlucoseStatus, getLastNDays, getDayName } from '../utils/helpers';
+import {
+  formatDateTime,
+  getGlucoseStatus,
+  getLastNDays,
+  getDayName,
+  toLocalDateString,
+  toLocalTimeString,
+  combineLocalDateAndTime,
+  extractErrorMessage,
+} from '../utils/helpers';
+import { CHART_COLORS, createBaseChartOptions } from '../utils/chartTheme';
 import toast from 'react-hot-toast';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
 
+const GLUCOSE_TYPES = ['Fasting', 'Before Meal', 'After Meal', 'Bedtime', 'Random'];
+
+function createDefaultForm() {
+  const now = new Date();
+  return {
+    value: '',
+    type: 'Fasting',
+    date: toLocalDateString(now),
+    time: toLocalTimeString(now),
+    notes: '',
+  };
+}
+
 export default function GlucoseTracking() {
-  const { user } = useAuth();
   const [readings, setReadings] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ value: '', type: 'Fasting' });
+  const [error, setError] = useState('');
+
+  const [filters, setFilters] = useState({ startDate: '', endDate: '', type: '' });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [chartView, setChartView] = useState('all');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(createDefaultForm);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [view, setView] = useState('all'); // 'all' | 'weekly'
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
+    setError('');
+    setLoading(true);
     try {
+      const params = {};
+      if (filters.startDate) params.startDate = filters.startDate;
+      if (filters.endDate) params.endDate = filters.endDate;
+      if (filters.type) params.type = filters.type;
+
       const [readingsRes, statsRes] = await Promise.all([
-        glucoseService.getAll(),
-        glucoseService.getStats(),
+        glucoseService.getAll(params),
+        glucoseService.getStats(params),
       ]);
-      setReadings(readingsRes.data);
+      setReadings(readingsRes.data || []);
       setStats(statsRes.data);
     } catch (err) {
-      toast.error('Failed to load glucose data');
+      const msg = extractErrorMessage(err, 'Failed to load glucose data.');
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
+  }, [filters.startDate, filters.endDate, filters.type]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const openCreateModal = () => {
+    setEditingId(null);
+    setForm(createDefaultForm());
+    setFieldErrors({});
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (reading) => {
+    const dt = new Date(reading.timestamp);
+    setEditingId(reading.id);
+    setForm({
+      value: String(reading.value),
+      type: reading.type,
+      date: toLocalDateString(dt),
+      time: toLocalTimeString(dt),
+      notes: reading.notes || '',
+    });
+    setFieldErrors({});
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const validateForm = () => {
+    const errs = {};
+    const numVal = Number(form.value);
+    if (!form.value || Number.isNaN(numVal) || numVal < 20 || numVal > 600) {
+      errs.value = 'Enter a reading between 20 and 600 mg/dL.';
+    }
+    if (!form.date) errs.date = 'Date is required.';
+    if (!form.time) errs.time = 'Time is required.';
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.value) {
-      toast.error('Please enter a glucose value');
-      return;
-    }
+    setFormError('');
+    if (!validateForm()) return;
+
     setSubmitting(true);
     try {
-      await glucoseService.add({ value: Number(form.value), type: form.type });
-      toast.success('Glucose reading logged!');
-      setForm({ value: '', type: 'Fasting' });
-      setShowForm(false);
+      const payload = {
+        value: Number(form.value),
+        type: form.type,
+        timestamp: combineLocalDateAndTime(form.date, form.time),
+        notes: form.notes.trim(),
+      };
+
+      if (editingId) {
+        await glucoseService.update(editingId, payload);
+        toast.success('Glucose reading updated.');
+      } else {
+        await glucoseService.add(payload);
+        toast.success('Glucose reading logged.');
+      }
+
+      setModalOpen(false);
+      setEditingId(null);
       fetchData();
     } catch (err) {
-      toast.error('Failed to log reading');
+      const msg = extractErrorMessage(err, 'Failed to save glucose reading.');
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleDelete = async (id) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await glucoseService.remove(id);
-      toast.success('Reading deleted');
+      await glucoseService.remove(deleteTarget.id);
+      toast.success('Reading deleted.');
+      setDeleteTarget(null);
       fetchData();
     } catch (err) {
-      toast.error('Failed to delete reading');
+      toast.error(extractErrorMessage(err, 'Failed to delete reading.'));
+    } finally {
+      setDeleting(false);
     }
   };
 
-  // Prepare chart data
-  const chartReadings = [...readings].reverse().slice(-20);
+  const filteredReadings = searchQuery.trim()
+    ? readings.filter((r) =>
+        `${r.type} ${r.notes || ''} ${r.value}`
+          .toLowerCase()
+          .includes(searchQuery.trim().toLowerCase())
+      )
+    : readings;
+
+  const targetMin = stats?.targetMin ?? 70;
+  const targetMax = stats?.targetMax ?? 180;
+
+  const chartReadings = [...filteredReadings].reverse().slice(-25);
   const lineData = {
-    labels: chartReadings.map((r) => formatDateTime(r.timestamp).split(',')[0]),
+    labels: chartReadings.map((r) => formatDateTime(r.timestamp)),
     datasets: [
       {
-        label: 'Glucose (mg/dL)',
+        label: 'Glucose',
         data: chartReadings.map((r) => r.value),
-        borderColor: '#0ea5e9',
-        backgroundColor: 'rgba(14, 165, 233, 0.08)',
+        borderColor: CHART_COLORS.teal,
+        backgroundColor: CHART_COLORS.tealSoft,
+        borderWidth: 2,
         fill: true,
-        tension: 0.4,
-        pointRadius: 5,
+        tension: 0.3,
+        pointRadius: 4.5,
+        pointBorderColor: '#ffffff',
+        pointBorderWidth: 1.5,
         pointBackgroundColor: chartReadings.map((r) => {
-          const s = getGlucoseStatus(r.value, stats?.targetMin, stats?.targetMax);
-          return s.label === 'Normal' ? '#22c55e' : s.label === 'Borderline' ? '#f59e0b' : '#ef4444';
+          const s = getGlucoseStatus(r.value, targetMin, targetMax);
+          return s.variant === 'success'
+            ? CHART_COLORS.mint
+            : s.variant === 'warning'
+            ? CHART_COLORS.amber
+            : CHART_COLORS.danger;
         }),
       },
     ],
   };
 
-  // Weekly trend: average per day for last 7 days
   const last7 = getLastNDays(7);
-  const weeklyAvg = last7.map((day) => {
-    const dayReadings = readings.filter((r) => r.timestamp.startsWith(day));
-    if (dayReadings.length === 0) return 0;
-    return Math.round(dayReadings.reduce((s, r) => s + r.value, 0) / dayReadings.length);
-  });
+  const weeklyPairs = last7
+    .map((day) => {
+      const dayReadings = filteredReadings.filter(
+        (r) => toLocalDateString(new Date(r.timestamp)) === day
+      );
+      if (dayReadings.length === 0) return null;
+      return {
+        label: getDayName(day),
+        avg: Math.round(dayReadings.reduce((s, r) => s + r.value, 0) / dayReadings.length),
+      };
+    })
+    .filter(Boolean);
 
   const weeklyData = {
-    labels: last7.map((d) => getDayName(d)),
+    labels: weeklyPairs.map((p) => p.label),
     datasets: [
       {
-        label: 'Avg Glucose (mg/dL)',
-        data: weeklyAvg,
-        borderColor: '#8b5cf6',
-        backgroundColor: 'rgba(139, 92, 246, 0.08)',
+        label: 'Daily Average',
+        data: weeklyPairs.map((p) => p.avg),
+        borderColor: CHART_COLORS.mint,
+        backgroundColor: CHART_COLORS.tealSoft,
+        borderWidth: 2,
         fill: true,
-        tension: 0.4,
+        tension: 0.3,
         pointRadius: 5,
-        pointBackgroundColor: '#8b5cf6',
+        pointBorderColor: '#ffffff',
+        pointBorderWidth: 1.5,
+        pointBackgroundColor: CHART_COLORS.mint,
       },
     ],
   };
 
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: { legend: { display: false } },
-    scales: {
-      y: { min: 40, max: 300, grid: { color: 'rgba(0,0,0,0.04)' } },
-      x: { grid: { display: false } },
-    },
-  };
+  const chartOptions = createBaseChartOptions({
+    yMin: 40,
+    yMax: 320,
+    yTitle: 'mg/dL',
+    unit: 'mg/dL',
+  });
 
-  // Alerts
-  const highAlerts = readings.filter((r) => r.value > (stats?.targetMax || 180)).slice(0, 3);
-  const lowAlerts = readings.filter((r) => r.value < (stats?.targetMin || 70)).slice(0, 3);
+  const hasChartData =
+    chartView === 'all' ? chartReadings.length > 0 : weeklyPairs.length > 0;
 
   if (loading) {
     return (
       <DashboardLayout title="Glucose Tracking">
-        <LoadingSpinner />
+        <PageSkeleton cards={4} showChart />
       </DashboardLayout>
     );
   }
 
   return (
     <DashboardLayout title="Glucose Tracking">
-      {/* Stats Summary */}
-      <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Average</p>
-          <p className="text-xl font-bold text-gray-900">{stats?.average || 0} <span className="text-sm font-normal text-gray-400">mg/dL</span></p>
-        </div>
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Time in Range</p>
-          <p className="text-xl font-bold text-green-600">{stats?.timeInRange || 0}%</p>
-        </div>
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">High Readings</p>
-          <p className="text-xl font-bold text-red-600">{stats?.high || 0}</p>
-        </div>
-        <div className="rounded-2xl bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">Low Readings</p>
-          <p className="text-xl font-bold text-yellow-600">{stats?.low || 0}</p>
-        </div>
+      <PageHeader
+        title="Glucose Tracking"
+        description="Record, review, and filter blood glucose readings against your personal reference range."
+        actions={
+          <Button icon={Plus} onClick={openCreateModal}>
+            Add Reading
+          </Button>
+        }
+      />
+
+      {error && <ErrorBanner message={error} onRetry={fetchData} />}
+
+      {/* Summary Metrics */}
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard
+          label="Total Readings"
+          value={stats?.total ?? 0}
+          icon={Hash}
+          tone="neutral"
+          meta="Matching active filter"
+        />
+        <StatCard
+          label="Average Glucose"
+          value={stats?.average || '--'}
+          unit={stats?.average ? 'mg/dL' : ''}
+          icon={TrendingUp}
+          tone="teal"
+          meta={`Reference ${targetMin}–${targetMax} mg/dL`}
+        />
+        <StatCard
+          label="In Reference Range"
+          value={`${stats?.timeInRange ?? 0}%`}
+          icon={Target}
+          tone="mint"
+          meta={`${stats?.inRange ?? 0} reading(s) in range`}
+        />
+        <StatCard
+          label="Outside Reference"
+          value={(stats?.high ?? 0) + (stats?.low ?? 0)}
+          icon={AlertTriangle}
+          tone={(stats?.high ?? 0) + (stats?.low ?? 0) > 0 ? 'warning' : 'neutral'}
+          meta={`${stats?.high ?? 0} above · ${stats?.low ?? 0} below`}
+        />
       </div>
 
-      {/* Add Glucose Button & Form */}
-      <div className="mb-6">
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="flex items-center gap-2 rounded-xl bg-primary-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-primary-200 transition-all hover:bg-primary-700"
-        >
-          <Plus className="h-4 w-4" />
-          Log Glucose Reading
-        </button>
+      {/* Filters Toolbar */}
+      <Card className="mb-6" padding="p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1 max-w-xs">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search notes, type, or value..."
+              aria-label="Search glucose readings"
+              className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-primary-600 focus:outline-none focus:ring-2 focus:ring-primary-600/15"
+            />
+          </div>
 
-        {showForm && (
-          <form
-            onSubmit={handleSubmit}
-            className="mt-4 animate-slide-up rounded-2xl bg-white p-5 shadow-sm"
-          >
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">
-                  Glucose Value (mg/dL)
-                </label>
-                <input
-                  type="number"
-                  value={form.value}
-                  onChange={(e) => setForm({ ...form, value: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-2 focus:ring-primary-100"
-                  placeholder="e.g., 120"
-                  min="20"
-                  max="600"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">Time/Type</label>
-                <select
-                  value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-2 focus:ring-primary-100"
-                >
-                  <option value="Fasting">Fasting</option>
-                  <option value="Before Meal">Before Meal</option>
-                  <option value="After Meal">After Meal</option>
-                  <option value="Bedtime">Bedtime</option>
-                </select>
-              </div>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-xl bg-green-600 px-5 py-3 text-sm font-semibold text-white transition-all hover:bg-green-700 disabled:opacity-60"
-                >
-                  {submitting ? 'Saving...' : 'Save Reading'}
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
-      </div>
-
-      {/* Alerts */}
-      {(highAlerts.length > 0 || lowAlerts.length > 0) && (
-        <div className="mb-6 space-y-2">
-          {highAlerts.map((r) => (
-            <div key={r.id} className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm">
-              <AlertTriangle className="h-4 w-4 text-red-600" />
-              <span className="text-red-700">
-                High: <strong>{r.value} mg/dL</strong> ({r.type}) at {formatDateTime(r.timestamp)}
-              </span>
-            </div>
-          ))}
-          {lowAlerts.map((r) => (
-            <div key={r.id} className="flex items-center gap-2 rounded-xl border border-yellow-200 bg-yellow-50 px-4 py-2 text-sm">
-              <AlertTriangle className="h-4 w-4 text-yellow-600" />
-              <span className="text-yellow-700">
-                Low: <strong>{r.value} mg/dL</strong> ({r.type}) at {formatDateTime(r.timestamp)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Chart Tabs */}
-      <div className="mb-6 rounded-2xl bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-gray-900">
-            {view === 'all' ? 'Recent Readings' : 'Weekly Trend'}
-          </h3>
-          <div className="flex gap-1 rounded-xl bg-gray-100 p-1">
-            <button
-              onClick={() => setView('all')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${view === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="date"
+              value={filters.startDate}
+              onChange={(e) => setFilters((p) => ({ ...p, startDate: e.target.value }))}
+              aria-label="Filter start date"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums text-slate-700 focus:border-primary-600 focus:outline-none"
+            />
+            <span className="text-slate-400">to</span>
+            <input
+              type="date"
+              value={filters.endDate}
+              onChange={(e) => setFilters((p) => ({ ...p, endDate: e.target.value }))}
+              aria-label="Filter end date"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums text-slate-700 focus:border-primary-600 focus:outline-none"
+            />
+            <select
+              value={filters.type}
+              onChange={(e) => setFilters((p) => ({ ...p, type: e.target.value }))}
+              aria-label="Filter by reading context"
+              className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-primary-600 focus:outline-none"
             >
-              All Readings
-            </button>
-            <button
-              onClick={() => setView('weekly')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${view === 'weekly' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'}`}
-            >
-              Weekly Avg
-            </button>
+              <option value="">All types</option>
+              {GLUCOSE_TYPES.map((typeOpt) => (
+                <option key={typeOpt} value={typeOpt}>
+                  {typeOpt}
+                </option>
+              ))}
+            </select>
+            {(filters.startDate || filters.endDate || filters.type || searchQuery) && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  setFilters({ startDate: '', endDate: '', type: '' });
+                  setSearchQuery('');
+                }}
+              >
+                Reset
+              </Button>
+            )}
           </div>
         </div>
-        <div className="h-64">
-          <Line data={view === 'all' ? lineData : weeklyData} options={chartOptions} />
-        </div>
-      </div>
+      </Card>
 
-      {/* Readings Table */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-base font-semibold text-gray-900">Reading Log</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-gray-100">
-                <th className="pb-3 text-left font-medium text-gray-500">Value</th>
-                <th className="pb-3 text-left font-medium text-gray-500">Type</th>
-                <th className="pb-3 text-left font-medium text-gray-500">Status</th>
-                <th className="pb-3 text-left font-medium text-gray-500">Date & Time</th>
-                <th className="pb-3 text-right font-medium text-gray-500">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-50">
-              {readings.slice(0, 15).map((r) => {
-                const status = getGlucoseStatus(r.value, stats?.targetMin, stats?.targetMax);
-                return (
-                  <tr key={r.id} className="group hover:bg-gray-50">
-                    <td className="py-3 font-semibold text-gray-900">{r.value} mg/dL</td>
-                    <td className="py-3 text-gray-600">{r.type}</td>
-                    <td className="py-3">
-                      <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${status.bg} ${status.color}`}>
-                        {status.label}
-                      </span>
-                    </td>
-                    <td className="py-3 text-gray-500">{formatDateTime(r.timestamp)}</td>
-                    <td className="py-3 text-right">
-                      <button
-                        onClick={() => handleDelete(r.id)}
-                        className="rounded-lg p-1.5 text-gray-400 opacity-0 transition-all hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
+      {/* Trend Chart */}
+      <Card className="mb-6">
+        <CardHeader
+          title={chartView === 'all' ? 'Glucose Trend' : '7-Day Daily Averages'}
+          description="Only recorded readings are plotted; missing days are not interpolated"
+          action={
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setChartView('all')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  chartView === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Readings
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartView('weekly')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  chartView === 'weekly'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                7-Day Avg
+              </button>
+            </div>
+          }
+        />
+        {hasChartData ? (
+          <div className="h-64">
+            <Line data={chartView === 'all' ? lineData : weeklyData} options={chartOptions} />
+          </div>
+        ) : (
+          <EmptyState
+            icon={Droplets}
+            title="No glucose data to plot"
+            description="Add glucose readings or clear your filters to view your trend line."
+            actionLabel="Add Reading"
+            onAction={openCreateModal}
+          />
+        )}
+      </Card>
+
+      {/* Reading History */}
+      <Card>
+        <CardHeader
+          title={`Reading History (${filteredReadings.length})`}
+          description="Chronological log sorted by most recent reading"
+        />
+
+        {filteredReadings.length === 0 ? (
+          <EmptyState
+            icon={Droplets}
+            title="No readings found"
+            description="Adjust your search or date filters, or add a new glucose reading."
+            actionLabel="Add Reading"
+            onAction={openCreateModal}
+          />
+        ) : (
+          <>
+            {/* Desktop & Tablet Table */}
+            <div className="hidden md:block">
+              <Table>
+                <TableHead>
+                  <tr>
+                    <TableHeader>Reading</TableHeader>
+                    <TableHeader>Context</TableHeader>
+                    <TableHeader>Status</TableHeader>
+                    <TableHeader>Date & Time</TableHeader>
+                    <TableHeader>Notes</TableHeader>
+                    <TableHeader align="right">Actions</TableHeader>
                   </tr>
+                </TableHead>
+                <TableBody>
+                  {filteredReadings.map((r) => {
+                    const status = getGlucoseStatus(r.value, targetMin, targetMax);
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="tabular-nums font-semibold text-slate-900">
+                          {r.value} mg/dL
+                        </TableCell>
+                        <TableCell>{r.type}</TableCell>
+                        <TableCell>
+                          <Badge variant={status.variant}>{status.label}</Badge>
+                        </TableCell>
+                        <TableCell className="tabular-nums text-xs text-slate-500">
+                          {formatDateTime(r.timestamp)}
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate text-xs text-slate-500">
+                          {r.notes || '—'}
+                        </TableCell>
+                        <TableCell align="right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => openEditModal(r)}
+                              aria-label="Edit reading"
+                              icon={Edit3}
+                            />
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => setDeleteTarget(r)}
+                              aria-label="Delete reading"
+                              icon={Trash2}
+                              className="text-slate-500 hover:bg-red-50 hover:text-red-600"
+                            />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Mobile Card List */}
+            <div className="space-y-3 md:hidden">
+              {filteredReadings.map((r) => {
+                const status = getGlucoseStatus(r.value, targetMin, targetMax);
+                return (
+                  <div
+                    key={r.id}
+                    className="rounded-lg border border-slate-200/90 bg-white p-3.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="tabular-nums text-base font-semibold text-slate-900">
+                          {r.value} mg/dL
+                        </p>
+                        <p className="text-xs text-slate-500">{r.type}</p>
+                      </div>
+                      <Badge variant={status.variant}>{status.label}</Badge>
+                    </div>
+                    <p className="mt-2 text-xs tabular-nums text-slate-500">
+                      {formatDateTime(r.timestamp)}
+                    </p>
+                    {r.notes && <p className="mt-1.5 text-xs text-slate-600">{r.notes}</p>}
+                    <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-2.5">
+                      <Button variant="secondary" size="xs" icon={Edit3} onClick={() => openEditModal(r)}>
+                        Edit
+                      </Button>
+                      <Button
+                        variant="danger-subtle"
+                        size="xs"
+                        icon={Trash2}
+                        onClick={() => setDeleteTarget(r)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            </div>
+          </>
+        )}
+      </Card>
+
+      {/* Add / Edit Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          if (!submitting) setModalOpen(false);
+        }}
+        closeDisabled={submitting}
+        title={editingId ? 'Edit Glucose Reading' : 'Add Glucose Reading'}
+        description="Enter your blood glucose value, meal timing context, and optional notes."
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              disabled={submitting}
+              onClick={() => setModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" form="glucose-form" loading={submitting}>
+              {editingId ? 'Save changes' : 'Save reading'}
+            </Button>
+          </>
+        }
+      >
+        <form id="glucose-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {formError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Glucose value (mg/dL)"
+              type="number"
+              required
+              min="20"
+              max="600"
+              placeholder="e.g., 118"
+              value={form.value}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, value: e.target.value }));
+                if (fieldErrors.value) setFieldErrors((p) => ({ ...p, value: '' }));
+              }}
+              error={fieldErrors.value}
+            />
+
+            <Select
+              label="Reading context"
+              required
+              value={form.type}
+              onChange={(e) => setForm((p) => ({ ...p, type: e.target.value }))}
+            >
+              {GLUCOSE_TYPES.map((typeOpt) => (
+                <option key={typeOpt} value={typeOpt}>
+                  {typeOpt}
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Date"
+              type="date"
+              required
+              value={form.date}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, date: e.target.value }));
+                if (fieldErrors.date) setFieldErrors((p) => ({ ...p, date: '' }));
+              }}
+              error={fieldErrors.date}
+            />
+
+            <Input
+              label="Time"
+              type="time"
+              required
+              value={form.time}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, time: e.target.value }));
+                if (fieldErrors.time) setFieldErrors((p) => ({ ...p, time: '' }));
+              }}
+              error={fieldErrors.time}
+            />
+          </div>
+
+          <Textarea
+            label="Notes (optional)"
+            rows={2}
+            maxLength={500}
+            placeholder="e.g., Fasting morning check, post-walk reading..."
+            value={form.notes}
+            onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+          />
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Glucose Reading"
+        message={
+          deleteTarget
+            ? `Delete the ${deleteTarget.value} mg/dL (${deleteTarget.type}) reading recorded on ${formatDateTime(
+                deleteTarget.timestamp
+              )}?`
+            : ''
+        }
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </DashboardLayout>
   );
 }

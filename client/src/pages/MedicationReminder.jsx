@@ -1,285 +1,545 @@
 // ============================================
-// GlycoTrack AI - Medication Reminder Page
+// GlycoTrack AI - Medication Management Page
 // ============================================
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Pill, Plus, Trash2, Check, Clock, AlertCircle } from 'lucide-react';
+import { Pill, Plus, Trash2, Edit3, Check, Clock, AlertCircle, CheckCircle2 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
-import LoadingSpinner from '../components/LoadingSpinner';
+import ErrorBanner from '../components/ErrorBanner';
+import EmptyState from '../components/EmptyState';
+import ConfirmModal from '../components/ConfirmModal';
+import {
+  Button,
+  Input,
+  Select,
+  Textarea,
+  Card,
+  CardHeader,
+  StatCard,
+  Badge,
+  Modal,
+  PageHeader,
+  PageSkeleton,
+} from '../components/ui';
+import { useAuth } from '../context/AuthContext';
 import { medicationService } from '../services/medicationService';
+import { toLocalDateString, toLocalTimeString, extractErrorMessage } from '../utils/helpers';
 import toast from 'react-hot-toast';
 
+const FREQUENCIES = [
+  'Once Daily',
+  'Twice Daily',
+  'Three Times Daily',
+  'Weekly',
+  'As Needed',
+];
+
+function createDefaultForm() {
+  return {
+    name: '',
+    dosage: '',
+    frequency: 'Once Daily',
+    scheduledTime: '08:00',
+    date: toLocalDateString(new Date()),
+    notes: '',
+  };
+}
+
 export default function MedicationReminder() {
+  const { user } = useAuth();
   const [medications, setMedications] = useState([]);
   const [adherence, setAdherence] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: '', dose: '', scheduledTime: '08:00' });
+  const [error, setError] = useState('');
+  const [filters, setFilters] = useState({ startDate: '', endDate: '' });
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [form, setForm] = useState(createDefaultForm);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
   const fetchData = useCallback(async () => {
+    setError('');
+    setLoading(true);
     try {
+      const params = {};
+      if (filters.startDate) params.startDate = filters.startDate;
+      if (filters.endDate) params.endDate = filters.endDate;
+
       const [medsRes, adhRes] = await Promise.all([
-        medicationService.getAll(),
-        medicationService.getAdherence(),
+        medicationService.getAll(params),
+        medicationService.getAdherence(params),
       ]);
-      setMedications(medsRes.data);
+      setMedications(medsRes.data || []);
       setAdherence(adhRes.data);
     } catch (err) {
-      toast.error('Failed to load medications');
+      const msg = extractErrorMessage(err, 'Failed to load medication schedule.');
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [filters.startDate, filters.endDate]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
-  // Notification simulation
   useEffect(() => {
+    if (user?.notificationsEnabled === false || medications.length === 0) return;
     const now = new Date();
-    const currentTime = now.toTimeString().slice(0, 5);
+    const todayStr = toLocalDateString(now);
+    const currentTime = toLocalTimeString(now);
     const dueMeds = medications.filter(
-      (m) =>
-        !m.taken &&
-        m.date === now.toISOString().split('T')[0] &&
-        m.scheduledTime === currentTime
+      (m) => !m.taken && m.date === todayStr && m.scheduledTime === currentTime
     );
     dueMeds.forEach((med) => {
-      toast(`⏰ Time to take ${med.name} (${med.dose})`, {
+      toast(`Scheduled medication due: ${med.name} (${med.dosage || med.dose})`, {
         duration: 5000,
-        icon: '💊',
       });
     });
-  }, [medications]);
+  }, [medications, user?.notificationsEnabled]);
+
+  const openCreateModal = () => {
+    setEditingId(null);
+    setForm(createDefaultForm());
+    setFieldErrors({});
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (med) => {
+    setEditingId(med.id);
+    setForm({
+      name: med.name || '',
+      dosage: med.dosage || med.dose || '',
+      frequency: med.frequency || 'Once Daily',
+      scheduledTime: med.scheduledTime || '08:00',
+      date: med.date || toLocalDateString(new Date()),
+      notes: med.notes || '',
+    });
+    setFieldErrors({});
+    setFormError('');
+    setModalOpen(true);
+  };
+
+  const validateForm = () => {
+    const errs = {};
+    if (!form.name.trim()) errs.name = 'Medication name is required.';
+    if (!form.dosage.trim()) errs.dosage = 'Dosage is required.';
+    if (!form.date) errs.date = 'Date is required.';
+    if (!form.scheduledTime) errs.scheduledTime = 'Scheduled time is required.';
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.dose || !form.scheduledTime) {
-      toast.error('Please fill all fields');
-      return;
-    }
+    setFormError('');
+    if (!validateForm()) return;
+
     setSubmitting(true);
     try {
-      await medicationService.add(form);
-      toast.success('Medication added!');
-      setForm({ name: '', dose: '', scheduledTime: '08:00' });
-      setShowForm(false);
+      const payload = {
+        name: form.name.trim(),
+        dosage: form.dosage.trim(),
+        frequency: form.frequency,
+        scheduledTime: form.scheduledTime,
+        date: form.date,
+        notes: form.notes.trim(),
+      };
+
+      if (editingId) {
+        await medicationService.update(editingId, payload);
+        toast.success('Medication updated.');
+      } else {
+        await medicationService.add(payload);
+        toast.success('Medication added.');
+      }
+
+      setModalOpen(false);
+      setEditingId(null);
       fetchData();
     } catch (err) {
-      toast.error('Failed to add medication');
+      const msg = extractErrorMessage(err, 'Failed to save medication.');
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleMarkTaken = async (id) => {
+  const handleToggleTaken = async (med) => {
     try {
-      await medicationService.markTaken(id);
-      toast.success('Marked as taken!');
+      await medicationService.markTaken(med.id, !med.taken);
+      toast.success(!med.taken ? 'Marked as taken.' : 'Marked as not taken.');
       fetchData();
     } catch (err) {
-      toast.error('Failed to update');
+      toast.error(extractErrorMessage(err, 'Failed to update medication status.'));
     }
   };
 
-  const handleDelete = async (id) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await medicationService.remove(id);
-      toast.success('Medication removed');
+      await medicationService.remove(deleteTarget.id);
+      toast.success('Medication deleted.');
+      setDeleteTarget(null);
       fetchData();
     } catch (err) {
-      toast.error('Failed to delete');
+      toast.error(extractErrorMessage(err, 'Failed to delete medication.'));
+    } finally {
+      setDeleting(false);
     }
   };
 
-  // Group by date
-  const today = new Date().toISOString().split('T')[0];
+  const today = toLocalDateString(new Date());
   const todayMeds = medications.filter((m) => m.date === today);
   const historyMeds = medications.filter((m) => m.date !== today);
 
   if (loading) {
     return (
       <DashboardLayout title="Medications">
-        <LoadingSpinner />
+        <PageSkeleton cards={3} showChart={false} />
       </DashboardLayout>
     );
   }
 
   return (
-    <DashboardLayout title="Medication Reminder">
-      {/* Adherence Card */}
+    <DashboardLayout title="Medications">
+      <PageHeader
+        title="Medication Management"
+        description="Manage medication schedules and explicitly track doses taken or pending."
+        actions={
+          <Button icon={Plus} onClick={openCreateModal}>
+            Add Medication
+          </Button>
+        }
+      />
+
+      {error && <ErrorBanner message={error} onRetry={fetchData} />}
+
+      {/* Summary Metrics */}
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-2 flex items-center gap-2">
-            <div className="rounded-xl bg-purple-50 p-2">
-              <Pill className="h-5 w-5 text-purple-600" />
-            </div>
-            <span className="text-sm text-gray-500">Adherence Rate</span>
-          </div>
-          <p className={`text-3xl font-bold ${(adherence?.adherencePercent || 0) >= 80 ? 'text-green-600' : (adherence?.adherencePercent || 0) >= 50 ? 'text-yellow-600' : 'text-red-600'}`}>
-            {adherence?.adherencePercent || 0}%
-          </p>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-            <div
-              className={`h-full rounded-full transition-all ${(adherence?.adherencePercent || 0) >= 80 ? 'bg-green-500' : (adherence?.adherencePercent || 0) >= 50 ? 'bg-yellow-500' : 'bg-red-500'}`}
-              style={{ width: `${adherence?.adherencePercent || 0}%` }}
-            />
-          </div>
-        </div>
-        <div className="rounded-2xl bg-white p-5 shadow-sm">
-          <p className="text-sm text-gray-500">Taken</p>
-          <p className="text-3xl font-bold text-green-600">{adherence?.taken || 0}</p>
-        </div>
-        <div className="rounded-2xl bg-white p-5 shadow-sm">
-          <p className="text-sm text-gray-500">Total Scheduled</p>
-          <p className="text-3xl font-bold text-gray-900">{adherence?.total || 0}</p>
-        </div>
+        <StatCard
+          label="Recorded Adherence"
+          value={`${adherence?.adherencePercent ?? 0}%`}
+          icon={Pill}
+          tone={(adherence?.adherencePercent ?? 0) >= 80 ? 'mint' : 'warning'}
+          meta="Percentage marked as taken"
+        />
+        <StatCard
+          label="Marked Taken"
+          value={adherence?.taken ?? 0}
+          icon={CheckCircle2}
+          tone="mint"
+          meta="Explicitly confirmed by you"
+        />
+        <StatCard
+          label="Total Scheduled"
+          value={adherence?.total ?? 0}
+          icon={Clock}
+          tone="neutral"
+          meta="All scheduled entries in view"
+        />
       </div>
 
-      {/* Add Medication */}
-      <div className="mb-6">
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="flex items-center gap-2 rounded-xl bg-purple-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-purple-200 transition-all hover:bg-purple-700"
-        >
-          <Plus className="h-4 w-4" />
-          Add Medication
-        </button>
+      {/* Filters */}
+      <Card className="mb-6" padding="p-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <input
+            type="date"
+            value={filters.startDate}
+            onChange={(e) => setFilters((p) => ({ ...p, startDate: e.target.value }))}
+            aria-label="Filter start date"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums text-slate-700 focus:border-primary-600 focus:outline-none"
+          />
+          <span className="text-slate-400">to</span>
+          <input
+            type="date"
+            value={filters.endDate}
+            onChange={(e) => setFilters((p) => ({ ...p, endDate: e.target.value }))}
+            aria-label="Filter end date"
+            className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs tabular-nums text-slate-700 focus:border-primary-600 focus:outline-none"
+          />
+          {(filters.startDate || filters.endDate) && (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => setFilters({ startDate: '', endDate: '' })}
+            >
+              Reset
+            </Button>
+          )}
+        </div>
+      </Card>
 
-        {showForm && (
-          <form onSubmit={handleSubmit} className="mt-4 animate-slide-up rounded-2xl bg-white p-5 shadow-sm">
-            <div className="grid gap-4 sm:grid-cols-4">
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">Medication Name</label>
-                <input
-                  type="text"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-2 focus:ring-primary-100"
-                  placeholder="e.g., Metformin"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">Dose</label>
-                <input
-                  type="text"
-                  value={form.dose}
-                  onChange={(e) => setForm({ ...form, dose: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-2 focus:ring-primary-100"
-                  placeholder="e.g., 500mg"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-gray-700">Schedule Time</label>
-                <input
-                  type="time"
-                  value={form.scheduledTime}
-                  onChange={(e) => setForm({ ...form, scheduledTime: e.target.value })}
-                  className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm outline-none focus:border-primary-500 focus:bg-white focus:ring-2 focus:ring-primary-100"
-                />
-              </div>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full rounded-xl bg-purple-600 py-3 text-sm font-semibold text-white transition-all hover:bg-purple-700 disabled:opacity-60"
-                >
-                  {submitting ? 'Adding...' : 'Add'}
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
-      </div>
-
-      {/* Today's Medications */}
-      <div className="mb-6 rounded-2xl bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-base font-semibold text-gray-900">Today's Schedule</h3>
+      {/* Today's Schedule */}
+      <Card className="mb-6">
+        <CardHeader
+          title={`Today's Schedule (${today})`}
+          description="Entries stay pending until you explicitly mark them as taken"
+        />
         {todayMeds.length === 0 ? (
-          <p className="text-sm text-gray-400">No medications scheduled for today.</p>
+          <EmptyState
+            icon={Pill}
+            title="No medications scheduled for today"
+            description="Add a medication entry to keep track of today's schedule."
+            actionLabel="Add Medication"
+            onAction={openCreateModal}
+          />
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {todayMeds.map((med) => (
               <div
                 key={med.id}
-                className={`group flex items-center justify-between rounded-xl border p-4 transition-all ${
+                className={`flex flex-col gap-3 rounded-lg border p-3.5 sm:flex-row sm:items-center sm:justify-between ${
                   med.taken
-                    ? 'border-green-200 bg-green-50'
-                    : 'border-gray-100 hover:bg-gray-50'
+                    ? 'border-emerald-200/80 bg-emerald-50/40'
+                    : 'border-slate-200/90 bg-white'
                 }`}
               >
-                <div className="flex items-center gap-4">
-                  <div className={`rounded-xl p-2.5 ${med.taken ? 'bg-green-100' : 'bg-purple-50'}`}>
-                    {med.taken ? (
-                      <Check className="h-5 w-5 text-green-600" />
-                    ) : (
-                      <Pill className="h-5 w-5 text-purple-600" />
-                    )}
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                      med.taken ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {med.taken ? <Check className="h-4 w-4" /> : <Pill className="h-4 w-4" />}
                   </div>
                   <div>
-                    <p className={`font-medium ${med.taken ? 'text-green-700 line-through' : 'text-gray-900'}`}>
-                      {med.name}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p
+                        className={`text-sm font-semibold ${
+                          med.taken ? 'text-slate-500 line-through' : 'text-slate-900'
+                        }`}
+                      >
+                        {med.name}
+                      </p>
+                      <Badge variant={med.taken ? 'success' : 'warning'} dot>
+                        {med.taken ? 'Taken' : 'Not taken'}
+                      </Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs tabular-nums text-slate-500">
+                      {med.dosage || med.dose} · {med.frequency || 'Once Daily'} · {med.scheduledTime}
                     </p>
-                    <p className="text-xs text-gray-500">
-                      {med.dose} • <Clock className="mr-0.5 inline h-3 w-3" />
-                      {med.scheduledTime}
-                    </p>
+                    {med.notes && <p className="mt-1 text-xs text-slate-600">{med.notes}</p>}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  {!med.taken && (
-                    <button
-                      onClick={() => handleMarkTaken(med.id)}
-                      className="flex items-center gap-1 rounded-xl bg-green-600 px-4 py-2 text-xs font-semibold text-white transition-all hover:bg-green-700"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                      Take
-                    </button>
-                  )}
-                  <button
-                    onClick={() => handleDelete(med.id)}
-                    className="rounded-lg p-1.5 text-gray-400 opacity-0 transition-all hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant={med.taken ? 'secondary' : 'primary'}
+                    icon={Check}
+                    onClick={() => handleToggleTaken(med)}
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                    {med.taken ? 'Mark not taken' : 'Mark taken'}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={Edit3}
+                    aria-label="Edit medication"
+                    onClick={() => openEditModal(med)}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={Trash2}
+                    aria-label="Delete medication"
+                    onClick={() => setDeleteTarget(med)}
+                    className="text-slate-500 hover:bg-red-50 hover:text-red-600"
+                  />
                 </div>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </Card>
 
-      {/* History */}
-      <div className="rounded-2xl bg-white p-5 shadow-sm">
-        <h3 className="mb-4 text-base font-semibold text-gray-900">History</h3>
-        <div className="space-y-2">
-          {historyMeds.slice(0, 15).map((med) => (
+      {/* Other Dates / History */}
+      <Card>
+        <CardHeader title={`Schedule History (${historyMeds.length})`} />
+        {historyMeds.length === 0 ? (
+          <EmptyState
+            icon={Clock}
+            title="No other scheduled entries"
+            description="Medication entries for other dates will appear here."
+          />
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {historyMeds.map((med) => (
+              <div
+                key={med.id}
+                className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-2.5">
+                  {med.taken ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  )}
+                  <div>
+                    <p className="text-sm font-medium text-slate-900">
+                      {med.name}{' '}
+                      <span className="font-normal text-slate-500">({med.dosage || med.dose})</span>
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {med.frequency || 'Once Daily'}
+                      {med.notes ? ` · ${med.notes}` : ''}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="tabular-nums text-slate-500">
+                    {med.date} · {med.scheduledTime}
+                  </span>
+                  <button type="button" onClick={() => handleToggleTaken(med)}>
+                    <Badge variant={med.taken ? 'success' : 'warning'} dot>
+                      {med.taken ? 'Taken' : 'Not taken'}
+                    </Badge>
+                  </button>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={Edit3}
+                    aria-label="Edit medication"
+                    onClick={() => openEditModal(med)}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    icon={Trash2}
+                    aria-label="Delete medication"
+                    onClick={() => setDeleteTarget(med)}
+                    className="text-slate-500 hover:bg-red-50 hover:text-red-600"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Add / Edit Medication Modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => {
+          if (!submitting) setModalOpen(false);
+        }}
+        closeDisabled={submitting}
+        title={editingId ? 'Edit Medication' : 'Add Medication'}
+        description="Enter medication name, dosage, frequency, and scheduled time."
+        footer={
+          <>
+            <Button variant="secondary" disabled={submitting} onClick={() => setModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" form="med-form" loading={submitting}>
+              {editingId ? 'Save changes' : 'Save medication'}
+            </Button>
+          </>
+        }
+      >
+        <form id="med-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+          {formError && (
             <div
-              key={med.id}
-              className="flex items-center justify-between rounded-xl border border-gray-50 px-4 py-3 text-sm"
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
             >
-              <div className="flex items-center gap-3">
-                {med.taken ? (
-                  <Check className="h-4 w-4 text-green-500" />
-                ) : (
-                  <AlertCircle className="h-4 w-4 text-red-400" />
-                )}
-                <span className="text-gray-700">{med.name}</span>
-                <span className="text-gray-400">{med.dose}</span>
-              </div>
-              <div className="flex items-center gap-3 text-xs text-gray-400">
-                <span>{med.scheduledTime}</span>
-                <span>{med.date}</span>
-                <span className={med.taken ? 'text-green-600' : 'text-red-500'}>
-                  {med.taken ? 'Taken' : 'Missed'}
-                </span>
-              </div>
+              {formError}
             </div>
-          ))}
-        </div>
-      </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Medication name"
+              required
+              placeholder="e.g., Metformin"
+              value={form.name}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, name: e.target.value }));
+                if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: '' }));
+              }}
+              error={fieldErrors.name}
+            />
+            <Input
+              label="Dosage"
+              required
+              placeholder="e.g., 500mg"
+              value={form.dosage}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, dosage: e.target.value }));
+                if (fieldErrors.dosage) setFieldErrors((p) => ({ ...p, dosage: '' }));
+              }}
+              error={fieldErrors.dosage}
+            />
+          </div>
+
+          <Select
+            label="Frequency"
+            value={form.frequency}
+            onChange={(e) => setForm((p) => ({ ...p, frequency: e.target.value }))}
+          >
+            {FREQUENCIES.map((freq) => (
+              <option key={freq} value={freq}>
+                {freq}
+              </option>
+            ))}
+          </Select>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Input
+              label="Schedule date"
+              type="date"
+              required
+              value={form.date}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, date: e.target.value }));
+                if (fieldErrors.date) setFieldErrors((p) => ({ ...p, date: '' }));
+              }}
+              error={fieldErrors.date}
+            />
+            <Input
+              label="Scheduled time"
+              type="time"
+              required
+              value={form.scheduledTime}
+              onChange={(e) => {
+                setForm((p) => ({ ...p, scheduledTime: e.target.value }));
+                if (fieldErrors.scheduledTime) setFieldErrors((p) => ({ ...p, scheduledTime: '' }));
+              }}
+              error={fieldErrors.scheduledTime}
+            />
+          </div>
+
+          <Textarea
+            label="Notes (optional)"
+            rows={2}
+            maxLength={500}
+            placeholder="e.g., Take with morning meal..."
+            value={form.notes}
+            onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
+          />
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete Medication"
+        message={deleteTarget ? `Delete ${deleteTarget.name} (${deleteTarget.date})?` : ''}
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </DashboardLayout>
   );
 }

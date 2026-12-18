@@ -14,15 +14,18 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         <Toaster
           position="top-right"
           toastOptions={{
-            duration: 3000,
+            duration: 3500,
             style: {
-              background: '#1e293b',
-              color: '#f1f5f9',
-              borderRadius: '12px',
-              padding: '12px 20px',
+              background: '#0f172a',
+              color: '#f8fafc',
+              fontSize: '13px',
+              fontWeight: 500,
+              borderRadius: '10px',
+              padding: '10px 14px',
+              boxShadow: '0 10px 25px -5px rgb(15 23 42 / 0.18)',
             },
-            success: { iconTheme: { primary: '#22c55e', secondary: '#f1f5f9' } },
-            error: { iconTheme: { primary: '#ef4444', secondary: '#f1f5f9' } },
+            success: { iconTheme: { primary: '#10b981', secondary: '#ffffff' } },
+            error: { iconTheme: { primary: '#ef4444', secondary: '#ffffff' } },
           }}
         />
       </AuthProvider>

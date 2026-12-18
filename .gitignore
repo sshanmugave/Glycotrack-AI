@@ -46,3 +46,8 @@ coverage/
 
 # Vite cache
 .vite/
+server/.cache/
+.cache/
+
+# CLI / AI session artifacts
+.openrouter-pkce

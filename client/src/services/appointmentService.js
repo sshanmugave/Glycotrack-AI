@@ -5,15 +5,10 @@
 import API from './api';
 
 export const appointmentService = {
-  // Patient books appointment
   create: (data) => API.post('/appointments', data),
-
-  // Doctor views appointments
-  getDoctorAppointments: () => API.get('/appointments/doctor'),
-
-  // Patient views appointments
-  getPatientAppointments: () => API.get('/appointments/patient'),
-
-  // Update status (complete, cancel, etc.)
+  getDoctorAppointments: (params = {}) => API.get('/appointments/doctor', { params }),
+  getPatientAppointments: (params = {}) => API.get('/appointments/patient', { params }),
+  update: (id, data) => API.put(`/appointments/${id}`, data),
   updateStatus: (id, status) => API.put(`/appointments/update-status/${id}`, { status }),
+  remove: (id) => API.delete(`/appointments/${id}`),
 };

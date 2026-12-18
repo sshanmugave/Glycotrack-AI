@@ -1,9 +1,8 @@
 // ============================================
-// GlycoTrack AI - Dashboard Page
-// Main overview with stats, charts, quick actions
+// GlycoTrack AI - Patient Dashboard
 // ============================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Line } from 'react-chartjs-2';
 import {
@@ -19,344 +18,600 @@ import {
 } from 'chart.js';
 import {
   Droplets,
-  Target,
   Activity,
   Pill,
-  TrendingUp,
   Plus,
-  ArrowUp,
-  ArrowDown,
-  AlertTriangle,
+  UtensilsCrossed,
+  Calendar,
+  Hash,
+  TrendingUp,
+  Check,
+  Clock,
+  ArrowUpRight,
+  Sparkles,
+  FileText,
 } from 'lucide-react';
 import DashboardLayout from '../components/DashboardLayout';
-import LoadingSpinner from '../components/LoadingSpinner';
+import ErrorBanner from '../components/ErrorBanner';
+import EmptyState from '../components/EmptyState';
+import EducationalDisclaimer from '../components/EducationalDisclaimer';
+import {
+  Button,
+  Card,
+  CardHeader,
+  StatCard,
+  Badge,
+  PageHeader,
+  DateRangeBar,
+  getPresetRange,
+  PageSkeleton,
+} from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { glucoseService } from '../services/glucoseService';
+import { mealService } from '../services/mealService';
 import { medicationService } from '../services/medicationService';
 import { activityService } from '../services/activityService';
+import { appointmentService } from '../services/appointmentService';
 import { insightsService } from '../services/insightsService';
-import { t, formatTime, formatDate, getGlucoseStatus } from '../utils/helpers';
 import { notesService } from '../services/notesService';
+import {
+  t,
+  formatTime,
+  formatDate,
+  formatDateTime,
+  getGlucoseStatus,
+  toLocalDateString,
+  extractErrorMessage,
+} from '../utils/helpers';
+import { CHART_COLORS, createBaseChartOptions } from '../utils/chartTheme';
 import toast from 'react-hot-toast';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
+
+function getTimeGreeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
 
 export default function Dashboard() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const lang = user?.language || 'en';
+
+  const [preset, setPreset] = useState('14d');
+  const [dateFilter, setDateFilter] = useState(() => getPresetRange('14d'));
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
   const [stats, setStats] = useState(null);
-  const [recentReadings, setRecentReadings] = useState([]);
+  const [readings, setReadings] = useState([]);
+  const [meals, setMeals] = useState([]);
+  const [medications, setMedications] = useState([]);
   const [adherence, setAdherence] = useState(null);
   const [activityStats, setActivityStats] = useState(null);
+  const [appointments, setAppointments] = useState([]);
   const [insights, setInsights] = useState([]);
   const [doctorNotes, setDoctorNotes] = useState([]);
 
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
+    setError('');
+    setLoading(true);
     try {
-      const [statsRes, glucoseRes, adherenceRes, activityRes, insightsRes] = await Promise.all([
-        glucoseService.getStats(),
-        glucoseService.getAll(),
-        medicationService.getAdherence(),
-        activityService.getWeeklyStats(),
+      const params = {};
+      if (dateFilter.startDate) params.startDate = dateFilter.startDate;
+      if (dateFilter.endDate) params.endDate = dateFilter.endDate;
+
+      const [
+        statsRes,
+        glucoseRes,
+        mealsRes,
+        medsRes,
+        adherenceRes,
+        activityRes,
+        apptsRes,
+        insightsRes,
+      ] = await Promise.all([
+        glucoseService.getStats(params),
+        glucoseService.getAll(params),
+        mealService.getAll(params),
+        medicationService.getAll(params),
+        medicationService.getAdherence(params),
+        activityService.getWeeklyStats(params),
+        appointmentService.getPatientAppointments({ timeframe: 'upcoming' }),
         insightsService.getInsights(),
       ]);
+
       setStats(statsRes.data);
-      setRecentReadings(glucoseRes.data.slice(0, 20));
+      setReadings(glucoseRes.data || []);
+      setMeals(mealsRes.data || []);
+      setMedications(medsRes.data || []);
       setAdherence(adherenceRes.data);
       setActivityStats(activityRes.data);
-      setInsights(insightsRes.data.insights?.slice(0, 3) || []);
+      setAppointments(apptsRes.data || []);
+      setInsights((insightsRes.data?.insights || []).slice(0, 3));
 
-      // Load doctor notes for patient
-      try {
-        const notesRes = await notesService.getPatientNotes(user.id);
-        setDoctorNotes(notesRes.data.slice(0, 3));
-      } catch (e) {
-        // Doctor notes may not exist yet, ignore
+      if (user?.id) {
+        try {
+          const notesRes = await notesService.getPatientNotes(user.id);
+          setDoctorNotes((notesRes.data || []).slice(0, 3));
+        } catch {
+          setDoctorNotes([]);
+        }
       }
     } catch (err) {
-      toast.error('Failed to load dashboard data');
+      const msg = extractErrorMessage(err, 'Failed to load dashboard data.');
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
+  }, [dateFilter.startDate, dateFilter.endDate, user?.id]);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const handlePresetChange = (nextPreset) => {
+    setPreset(nextPreset);
+    setDateFilter(getPresetRange(nextPreset));
   };
 
-  // Latest glucose reading
-  const latestGlucose = recentReadings[0];
+  const handleCustomDateChange = (field, value) => {
+    setPreset('custom');
+    setDateFilter((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handleToggleMedication = async (med) => {
+    try {
+      await medicationService.markTaken(med.id, !med.taken);
+      toast.success(!med.taken ? 'Medication marked as taken.' : 'Medication marked as pending.');
+      fetchDashboardData();
+    } catch (err) {
+      toast.error(extractErrorMessage(err, 'Failed to update medication.'));
+    }
+  };
+
+  const latestGlucose = readings[0];
+  const targetMin = stats?.targetMin ?? user?.targetMin ?? 70;
+  const targetMax = stats?.targetMax ?? user?.targetMax ?? 180;
   const glucoseStatus = latestGlucose
-    ? getGlucoseStatus(latestGlucose.value, stats?.targetMin, stats?.targetMax)
+    ? getGlucoseStatus(latestGlucose.value, targetMin, targetMax)
     : null;
 
-  // Chart data — last 10 readings reversed for chronological order
-  const chartReadings = [...recentReadings].reverse().slice(-10);
+  const todayStr = toLocalDateString(new Date());
+  const todayMedSchedule = medications.filter((m) => m.date === todayStr);
+  const displaySchedule = todayMedSchedule.length > 0 ? todayMedSchedule : medications.slice(0, 5);
+
+  const chartReadings = [...readings].slice(0, 20).reverse();
   const chartData = {
-    labels: chartReadings.map((r) => formatTime(r.timestamp)),
+    labels: chartReadings.map((r) => `${formatDate(r.timestamp)} ${formatTime(r.timestamp)}`),
     datasets: [
       {
-        label: 'Glucose (mg/dL)',
+        label: 'Glucose',
         data: chartReadings.map((r) => r.value),
-        borderColor: '#0ea5e9',
-        backgroundColor: 'rgba(14, 165, 233, 0.1)',
+        borderColor: CHART_COLORS.teal,
+        backgroundColor: CHART_COLORS.tealSoft,
+        borderWidth: 2,
         fill: true,
-        tension: 0.4,
+        tension: 0.3,
         pointRadius: 4,
+        pointHoverRadius: 6,
+        pointBorderWidth: 1.5,
+        pointBorderColor: '#ffffff',
         pointBackgroundColor: chartReadings.map((r) => {
-          if (r.value > (stats?.targetMax || 180)) return '#ef4444';
-          if (r.value < (stats?.targetMin || 70)) return '#ef4444';
-          return '#22c55e';
+          if (r.value > targetMax || r.value < targetMin) return CHART_COLORS.danger;
+          return CHART_COLORS.mint;
         }),
       },
     ],
   };
 
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: '#1e293b',
-        titleFont: { size: 12 },
-        bodyFont: { size: 13 },
-        cornerRadius: 8,
-        padding: 10,
-      },
-    },
-    scales: {
-      y: {
-        min: 40,
-        max: 300,
-        grid: { color: 'rgba(0,0,0,0.04)' },
-        ticks: { font: { size: 11 }, color: '#94a3b8' },
-      },
-      x: {
-        grid: { display: false },
-        ticks: { font: { size: 11 }, color: '#94a3b8' },
-      },
-    },
-  };
-
-  // Quick action buttons
-  const quickActions = [
-    { label: t('logGlucose', lang), icon: Droplets, path: '/glucose', color: 'bg-blue-500' },
-    { label: t('logMeal', lang), icon: Plus, path: '/meals', color: 'bg-green-500' },
-    { label: t('logMedication', lang), icon: Pill, path: '/medications', color: 'bg-purple-500' },
-    { label: t('logActivity', lang), icon: Activity, path: '/activity', color: 'bg-orange-500' },
-  ];
+  const chartOptions = createBaseChartOptions({
+    yMin: 40,
+    yMax: 320,
+    yTitle: 'mg/dL',
+    unit: 'mg/dL',
+  });
 
   if (loading) {
     return (
       <DashboardLayout title={t('dashboard', lang)}>
-        <LoadingSpinner text="Loading dashboard..." />
+        <PageSkeleton cards={5} showChart />
       </DashboardLayout>
     );
   }
 
+  const firstName = user?.name?.split(' ')[0] || 'there';
+
   return (
-    <DashboardLayout title={`${t('welcome', lang)}, ${user?.name?.split(' ')[0]}`}>
-      {/* Stats Cards */}
-      <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-5">
-        {/* Today's Glucose */}
-        <div className="card-hover rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="rounded-xl bg-blue-50 p-2">
-              <Droplets className="h-5 w-5 text-blue-600" />
-            </div>
-            {glucoseStatus && (
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${glucoseStatus.bg} ${glucoseStatus.color}`}>
-                {glucoseStatus.label}
-              </span>
-            )}
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {latestGlucose ? `${latestGlucose.value}` : '--'}
-            <span className="ml-1 text-sm font-normal text-gray-500">mg/dL</span>
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{t('todayGlucose', lang)}</p>
-        </div>
-
-        {/* Time in Range */}
-        <div className="card-hover rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="rounded-xl bg-green-50 p-2">
-              <Target className="h-5 w-5 text-green-600" />
-            </div>
-            <span className={`text-xs font-medium ${(stats?.timeInRange || 0) >= 70 ? 'text-green-600' : (stats?.timeInRange || 0) >= 50 ? 'text-yellow-600' : 'text-red-600'}`}>
-              {(stats?.timeInRange || 0) >= 70 ? <ArrowUp className="inline h-3 w-3" /> : <ArrowDown className="inline h-3 w-3" />}
-            </span>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {stats?.timeInRange || 0}
-            <span className="ml-1 text-sm font-normal text-gray-500">%</span>
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{t('timeInRange', lang)}</p>
-        </div>
-
-        {/* HbA1c Estimate */}
-        <div className="card-hover rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="rounded-xl bg-purple-50 p-2">
-              <TrendingUp className="h-5 w-5 text-purple-600" />
-            </div>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {stats?.hba1cEstimate || '--'}
-            <span className="ml-1 text-sm font-normal text-gray-500">%</span>
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{t('hba1cEstimate', lang)}</p>
-        </div>
-
-        {/* Medication Adherence */}
-        <div className="card-hover rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="rounded-xl bg-amber-50 p-2">
-              <Pill className="h-5 w-5 text-amber-600" />
-            </div>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {adherence?.adherencePercent || 0}
-            <span className="ml-1 text-sm font-normal text-gray-500">%</span>
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{t('medAdherence', lang)}</p>
-        </div>
-
-        {/* Activity Minutes */}
-        <div className="card-hover col-span-2 rounded-2xl bg-white p-5 shadow-sm lg:col-span-1">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="rounded-xl bg-orange-50 p-2">
-              <Activity className="h-5 w-5 text-orange-600" />
-            </div>
-          </div>
-          <p className="text-2xl font-bold text-gray-900">
-            {activityStats?.totalMinutes || 0}
-            <span className="ml-1 text-sm font-normal text-gray-500">min</span>
-          </p>
-          <p className="mt-1 text-xs text-gray-500">{t('activityMin', lang)}</p>
-        </div>
-      </div>
-
-      {/* Quick Actions */}
-      <div className="mb-6">
-        <h3 className="mb-3 text-sm font-semibold text-gray-600">Quick Actions</h3>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {quickActions.map((action) => (
-            <button
-              key={action.path}
-              onClick={() => navigate(action.path)}
-              className="card-hover flex items-center gap-3 rounded-2xl bg-white p-4 shadow-sm"
+    <DashboardLayout title={t('dashboard', lang)}>
+      <PageHeader
+        title={`${getTimeGreeting()}, ${firstName}`}
+        description="Overview of your recorded blood glucose, meals, medications, physical activity, and upcoming visits."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={FileText}
+              onClick={() => navigate('/reports')}
             >
-              <div className={`rounded-xl p-2.5 ${action.color}`}>
-                <action.icon className="h-5 w-5 text-white" />
-              </div>
-              <span className="text-sm font-medium text-gray-700">{action.label}</span>
-            </button>
-          ))}
-        </div>
+              Export Report
+            </Button>
+            <Button size="sm" icon={Plus} onClick={() => navigate('/glucose')}>
+              Log Glucose
+            </Button>
+          </>
+        }
+      />
+
+      {error && <ErrorBanner message={error} onRetry={fetchDashboardData} />}
+
+      <DateRangeBar
+        preset={preset}
+        startDate={dateFilter.startDate}
+        endDate={dateFilter.endDate}
+        onPresetChange={handlePresetChange}
+        onDateChange={handleCustomDateChange}
+        onClear={() => handlePresetChange('all')}
+        className="mb-6"
+      />
+
+      {/* Top KPI Row */}
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <StatCard
+          label="Total Readings"
+          value={stats?.total ?? 0}
+          icon={Hash}
+          tone="neutral"
+          meta="Recorded in period"
+        />
+
+        <StatCard
+          label="Average Glucose"
+          value={stats?.average || '--'}
+          unit={stats?.average ? 'mg/dL' : ''}
+          icon={TrendingUp}
+          tone="teal"
+          meta={`${stats?.timeInRange ?? 0}% in reference range`}
+        />
+
+        <StatCard
+          label="Recent Reading"
+          value={latestGlucose ? latestGlucose.value : '--'}
+          unit={latestGlucose ? 'mg/dL' : ''}
+          icon={Droplets}
+          tone={glucoseStatus?.variant === 'danger' ? 'danger' : 'mint'}
+          meta={latestGlucose ? latestGlucose.type : 'No logs yet'}
+          badge={
+            glucoseStatus ? (
+              <Badge variant={glucoseStatus.variant}>{glucoseStatus.label}</Badge>
+            ) : null
+          }
+        />
+
+        <StatCard
+          label="Medication Taken"
+          value={`${adherence?.adherencePercent ?? 0}%`}
+          icon={Pill}
+          tone="mint"
+          meta={`${adherence?.taken ?? 0} of ${adherence?.total ?? 0} logged`}
+        />
+
+        <StatCard
+          label="Activity Summary"
+          value={activityStats?.totalMinutes ?? 0}
+          unit="min"
+          icon={Activity}
+          tone="teal"
+          meta={`${activityStats?.sessionsThisWeek ?? 0} session(s)`}
+        />
       </div>
 
-      {/* Charts and Insights Grid */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Glucose Trend Chart */}
-        <div className="rounded-2xl bg-white p-5 shadow-sm lg:col-span-2">
-          <h3 className="mb-4 text-base font-semibold text-gray-900">Glucose Trend</h3>
-          <div className="h-64">
-            {chartReadings.length > 0 ? (
-              <Line data={chartData} options={chartOptions} />
+      {/* Main Chart + Medication Schedule */}
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className="lg:col-span-8">
+          <CardHeader
+            title="Blood Glucose Trend"
+            description={`Showing chronological readings against your configured ${targetMin}–${targetMax} mg/dL reference band`}
+            action={
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => navigate('/glucose')}
+                icon={ArrowUpRight}
+              >
+                All readings
+              </Button>
+            }
+          />
+          {chartReadings.length > 0 ? (
+            <>
+              <div className="h-72">
+                <Line data={chartData} options={chartOptions} />
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-mint-600" />
+                  Within reference range ({targetMin}–{targetMax} mg/dL)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-red-600" />
+                  Outside reference range
+                </span>
+              </div>
+            </>
+          ) : (
+            <EmptyState
+              icon={Droplets}
+              title="No glucose data in selected period"
+              description="Record a glucose reading or expand the date range filter to visualize trends."
+              actionLabel="Log Glucose"
+              onAction={() => navigate('/glucose')}
+            />
+          )}
+        </Card>
+
+        <Card className="flex flex-col lg:col-span-4">
+          <CardHeader
+            title={todayMedSchedule.length > 0 ? "Today's Medications" : 'Medication Schedule'}
+            description="Only marked taken when explicitly confirmed"
+            action={
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => navigate('/medications')}
+                icon={ArrowUpRight}
+              >
+                Manage
+              </Button>
+            }
+          />
+          <div className="flex-1">
+            {displaySchedule.length === 0 ? (
+              <EmptyState
+                icon={Pill}
+                title="No scheduled medications"
+                description="Add your daily medications to track doses."
+                actionLabel="Add Medication"
+                onAction={() => navigate('/medications')}
+              />
             ) : (
-              <div className="flex h-full items-center justify-center text-gray-400">
-                No glucose data available
+              <div className="space-y-2.5">
+                {displaySchedule.map((med) => (
+                  <div
+                    key={med.id}
+                    className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 transition-colors ${
+                      med.taken
+                        ? 'border-emerald-200/80 bg-emerald-50/50'
+                        : 'border-slate-200/80 bg-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p
+                        className={`truncate text-sm font-medium ${
+                          med.taken ? 'text-slate-500 line-through' : 'text-slate-900'
+                        }`}
+                      >
+                        {med.name}
+                      </p>
+                      <p className="mt-0.5 flex items-center gap-1.5 text-xs tabular-nums text-slate-500">
+                        <span>{med.dosage || med.dose}</span>
+                        <span>·</span>
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        <span>{med.scheduledTime}</span>
+                      </p>
+                    </div>
+                    <Button
+                      size="xs"
+                      variant={med.taken ? 'mint' : 'primary'}
+                      icon={Check}
+                      onClick={() => handleToggleMedication(med)}
+                    >
+                      {med.taken ? 'Taken' : 'Mark taken'}
+                    </Button>
+                  </div>
+                ))}
               </div>
             )}
           </div>
-          {/* Target range indicator */}
-          <div className="mt-3 flex items-center gap-4 text-xs text-gray-500">
-            <span className="flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-green-500" />
-              In Range ({stats?.targetMin}–{stats?.targetMax} mg/dL)
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-red-500" />
-              Out of Range
-            </span>
-          </div>
-        </div>
+        </Card>
+      </div>
 
-        {/* AI Insights */}
-        <div className="rounded-2xl bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-base font-semibold text-gray-900">AI Insights</h3>
-            <button
-              onClick={() => navigate('/insights')}
-              className="text-xs font-medium text-primary-600 hover:text-primary-700"
-            >
-              View All
-            </button>
+      {/* Supporting 3-Column Grid: Recent Glucose, Recent Meals, Upcoming Appointments */}
+      <div className="mb-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Recent Glucose Readings */}
+        <Card>
+          <CardHeader
+            title="Recent Glucose Readings"
+            action={
+              <Button variant="ghost" size="xs" onClick={() => navigate('/glucose')}>
+                View all
+              </Button>
+            }
+          />
+          {readings.length === 0 ? (
+            <EmptyState
+              icon={Droplets}
+              title="No readings logged"
+              description="Log your first blood glucose entry."
+            />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {readings.slice(0, 5).map((r) => {
+                const status = getGlucoseStatus(r.value, targetMin, targetMax);
+                return (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <p className="tabular-nums text-sm font-semibold text-slate-900">
+                        {r.value} <span className="text-xs font-normal text-slate-500">mg/dL</span>
+                        <span className="ml-1.5 text-xs font-normal text-slate-500">· {r.type}</span>
+                      </p>
+                      <p className="mt-0.5 text-xs tabular-nums text-slate-400">
+                        {formatDateTime(r.timestamp)}
+                      </p>
+                    </div>
+                    <Badge variant={status.variant}>{status.label}</Badge>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+
+        {/* Recent Meals */}
+        <Card>
+          <CardHeader
+            title="Recent Meal Records"
+            action={
+              <Button variant="ghost" size="xs" onClick={() => navigate('/meals')}>
+                View all
+              </Button>
+            }
+          />
+          {meals.length === 0 ? (
+            <EmptyState
+              icon={UtensilsCrossed}
+              title="No meals logged"
+              description="Track meals and carbohydrates to monitor daily intake."
+            />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {meals.slice(0, 5).map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-medium text-slate-900">{m.name}</p>
+                      <Badge variant="neutral">{m.mealType || 'Meal'}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs tabular-nums text-slate-400">
+                      {formatDateTime(m.timestamp)}
+                    </p>
+                  </div>
+                  <span className="shrink-0 tabular-nums text-xs font-semibold text-primary-700">
+                    {m.carbs}g carbs
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        {/* Upcoming Appointments */}
+        <Card>
+          <CardHeader
+            title="Upcoming Appointments"
+            action={
+              <Button variant="ghost" size="xs" onClick={() => navigate('/appointments')}>
+                Manage
+              </Button>
+            }
+          />
+          {appointments.length === 0 ? (
+            <EmptyState
+              icon={Calendar}
+              title="No upcoming appointments"
+              description="Add a personal doctor visit or linked telemedicine slot."
+              actionLabel="Add Appointment"
+              onAction={() => navigate('/appointments')}
+            />
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {appointments.slice(0, 5).map((appt) => (
+                <div
+                  key={appt.id}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-900">{appt.doctorName}</p>
+                    <p className="mt-0.5 text-xs tabular-nums text-slate-500">
+                      {formatDate(appt.date)} at {appt.time} · {appt.type}
+                    </p>
+                  </div>
+                  <Badge variant={appt.doctorId ? 'teal' : 'neutral'}>
+                    {appt.doctorId ? 'Telemedicine' : 'Personal'}
+                  </Badge>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* Educational Insights + Optional Linked Doctor Notes */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <Card className={doctorNotes.length > 0 ? 'lg:col-span-8' : 'lg:col-span-12'}>
+          <CardHeader
+            title="Educational Insights"
+            description="Automated pattern summaries generated from your recorded history"
+            action={
+              <Button
+                variant="ghost"
+                size="xs"
+                icon={Sparkles}
+                onClick={() => navigate('/insights')}
+              >
+                Explore all
+              </Button>
+            }
+          />
+          <div className="mb-4">
+            <EducationalDisclaimer
+              compact
+              text="Informational tracking summaries only — not a medical diagnosis or treatment plan."
+            />
           </div>
-          <div className="space-y-3">
-            {insights.length > 0 ? (
-              insights.map((insight) => (
+          {insights.length === 0 ? (
+            <p className="text-sm text-slate-500">
+              Continue logging glucose, meals, and activity to surface educational tracking patterns.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {insights.map((insight) => (
                 <div
                   key={insight.id}
-                  className={`rounded-xl border p-3 ${
-                    insight.type === 'danger'
-                      ? 'border-red-200 bg-red-50'
-                      : insight.type === 'warning'
-                      ? 'border-yellow-200 bg-yellow-50'
-                      : insight.type === 'success'
-                      ? 'border-green-200 bg-green-50'
-                      : 'border-blue-200 bg-blue-50'
-                  }`}
+                  className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3.5"
                 >
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle
-                      className={`mt-0.5 h-4 w-4 flex-shrink-0 ${
-                        insight.type === 'danger'
-                          ? 'text-red-600'
-                          : insight.type === 'warning'
-                          ? 'text-yellow-600'
-                          : insight.type === 'success'
-                          ? 'text-green-600'
-                          : 'text-blue-600'
-                      }`}
-                    />
-                    <div>
-                      <p className="text-sm font-medium text-gray-900">{insight.title}</p>
-                      <p className="mt-0.5 text-xs text-gray-600">{insight.suggestion}</p>
-                    </div>
-                  </div>
+                  <p className="text-xs font-semibold text-slate-900">{insight.title}</p>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                    {insight.suggestion}
+                  </p>
                 </div>
-              ))
-            ) : (
-              <p className="text-sm text-gray-400">No insights yet. Keep logging data!</p>
-            )}
-          </div>
-        </div>
-      </div>
+              ))}
+            </div>
+          )}
+        </Card>
 
-      {/* Doctor Notes Section */}
-      {doctorNotes.length > 0 && (
-        <div className="mt-6 rounded-2xl bg-white p-5 shadow-sm">
-          <h3 className="mb-4 text-base font-semibold text-gray-900 flex items-center gap-2">
-            <Pill className="h-4 w-4 text-healthcare" />
-            Notes from Your Doctor
-          </h3>
-          <div className="space-y-3">
-            {doctorNotes.map((note) => (
-              <div key={note.id} className="rounded-xl bg-blue-50 border border-blue-100 p-3">
-                <p className="text-sm text-gray-800">{note.note}</p>
-                <p className="mt-1.5 text-xs text-gray-500">
-                  {note.doctorName} &middot; {formatDate(note.createdAt)}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+        {doctorNotes.length > 0 && (
+          <Card className="lg:col-span-4">
+            <CardHeader
+              title="Linked Doctor Notes"
+              description="Notes shared by your care provider"
+            />
+            <div className="space-y-3">
+              {doctorNotes.map((note) => (
+                <div
+                  key={note.id}
+                  className="rounded-lg border border-primary-200/70 bg-primary-50/40 p-3"
+                >
+                  <p className="text-xs leading-relaxed text-slate-800">{note.note}</p>
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    {note.doctorName} · {formatDate(note.createdAt)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </Card>
+        )}
+      </div>
     </DashboardLayout>
   );
 }

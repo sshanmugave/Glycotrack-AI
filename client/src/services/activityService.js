@@ -5,8 +5,9 @@
 import API from './api';
 
 export const activityService = {
-  getAll: () => API.get('/activities'),
+  getAll: (params = {}) => API.get('/activities', { params }),
   add: (data) => API.post('/activities', data),
+  update: (id, data) => API.put(`/activities/${id}`, data),
   remove: (id) => API.delete(`/activities/${id}`),
-  getWeeklyStats: () => API.get('/activities/weekly'),
+  getWeeklyStats: (params = {}) => API.get('/activities/weekly', { params }),
 };
