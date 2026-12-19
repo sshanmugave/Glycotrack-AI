@@ -18,9 +18,13 @@ async function authMiddleware(req, res, next) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, config.jwtSecret);
-    const user = await User.findById(decoded.id).select('_id email role name');
+    const user = await User.findById(decoded.id).select('_id email role name isDemo');
     if (!user) {
       return res.status(401).json({ error: 'Invalid or expired token.' });
+    }
+
+    if (user.isDemo && !config.demoMode) {
+      return res.status(403).json({ error: 'Demo access is currently disabled.' });
     }
 
     req.user = {
@@ -28,6 +32,7 @@ async function authMiddleware(req, res, next) {
       email: user.email,
       role: user.role,
       name: user.name,
+      isDemo: Boolean(user.isDemo),
     };
     return next();
   } catch (err) {

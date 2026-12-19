@@ -5,9 +5,19 @@ const Medication = require('../models/Medication');
 const { AppError } = require('../utils/errors');
 
 async function sendRequest(patientId, doctorId) {
-  const doctor = await User.findOne({ _id: doctorId, role: 'doctor' });
+  const [patient, doctor] = await Promise.all([
+    User.findById(patientId).select('role isDemo'),
+    User.findOne({ _id: doctorId, role: 'doctor' }).select('role isDemo'),
+  ]);
+
   if (!doctor) {
     throw new AppError('Doctor not found.', 404);
+  }
+  if (!patient || Boolean(patient.isDemo) !== Boolean(doctor.isDemo)) {
+    throw new AppError(
+      'Demo accounts can only link with synthetic demo clinicians.',
+      403
+    );
   }
 
   const existing = await DoctorPatientRequest.findOne({
@@ -26,8 +36,12 @@ async function sendRequest(patientId, doctorId) {
   });
 }
 
-async function getAllDoctors() {
-  return User.find({ role: 'doctor' })
+async function getAllDoctors(requester = null) {
+  const scopeFilter = requester?.isDemo
+    ? { isDemo: true }
+    : { isDemo: { $ne: true } };
+
+  return User.find({ role: 'doctor', ...scopeFilter })
     .select('name specialization hospitalName doctorUniqueId')
     .sort({ name: 1 });
 }
@@ -51,21 +65,28 @@ async function getPatientRequests(patientId) {
 }
 
 async function getDoctorRequests(doctorId) {
-  const requests = await DoctorPatientRequest.find({ doctorId })
-    .populate('patientId', 'name email diabetesType')
-    .sort({ createdAt: -1 });
+  const [doctor, requests] = await Promise.all([
+    User.findById(doctorId).select('isDemo'),
+    DoctorPatientRequest.find({ doctorId })
+      .populate('patientId', 'name email diabetesType isDemo')
+      .sort({ createdAt: -1 }),
+  ]);
 
-  return requests.map((reqDoc) => {
-    const obj = reqDoc.toJSON();
-    const pat = reqDoc.patientId;
-    return {
-      ...obj,
-      patientId: pat ? String(pat._id) : obj.patientId,
-      patientName: pat?.name || 'Unknown',
-      patientEmail: pat?.email || '',
-      diabetesType: pat?.diabetesType || '',
-    };
-  });
+  const doctorIsDemo = Boolean(doctor?.isDemo);
+
+  return requests
+    .filter((reqDoc) => reqDoc.patientId && Boolean(reqDoc.patientId.isDemo) === doctorIsDemo)
+    .map((reqDoc) => {
+      const obj = reqDoc.toJSON();
+      const pat = reqDoc.patientId;
+      return {
+        ...obj,
+        patientId: String(pat._id),
+        patientName: pat.name || 'Unknown',
+        patientEmail: pat.email || '',
+        diabetesType: pat.diabetesType || '',
+      };
+    });
 }
 
 async function updateRequestStatus(doctorId, requestId, status) {
@@ -77,21 +98,34 @@ async function updateRequestStatus(doctorId, requestId, status) {
     throw new AppError('Access denied. You cannot update this request.', 403);
   }
 
+  const [doctor, patient] = await Promise.all([
+    User.findById(doctorId).select('isDemo'),
+    User.findById(request.patientId).select('isDemo'),
+  ]);
+  if (!doctor || !patient || Boolean(doctor.isDemo) !== Boolean(patient.isDemo)) {
+    throw new AppError('Access denied across demo and non-demo scopes.', 403);
+  }
+
   request.status = status;
   await request.save();
   return request;
 }
 
 async function getLinkedPatients(doctorId) {
-  const approved = await DoctorPatientRequest.find({
-    doctorId,
-    status: 'approved',
-  }).populate('patientId');
+  const [doctor, approved] = await Promise.all([
+    User.findById(doctorId).select('isDemo'),
+    DoctorPatientRequest.find({
+      doctorId,
+      status: 'approved',
+    }).populate('patientId'),
+  ]);
+
+  const doctorIsDemo = Boolean(doctor?.isDemo);
 
   const patients = await Promise.all(
     approved.map(async (reqDoc) => {
       const patient = reqDoc.patientId;
-      if (!patient) return null;
+      if (!patient || Boolean(patient.isDemo) !== doctorIsDemo) return null;
 
       const [latestGlucose, meds] = await Promise.all([
         GlucoseReading.findOne({ userId: patient._id }).sort({ timestamp: -1 }),

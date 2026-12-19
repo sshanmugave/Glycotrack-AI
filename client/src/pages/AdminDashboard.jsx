@@ -241,7 +241,10 @@ export default function AdminDashboard() {
                           return (
                             <TableRow key={u.id}>
                               <TableCell>
-                                <div className="font-semibold text-slate-900">{u.name}</div>
+                                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                                  <span>{u.name}</span>
+                                  {u.isDemo && <Badge variant="neutral">Demo</Badge>}
+                                </div>
                                 <div className="text-xs text-slate-500">{u.email}</div>
                               </TableCell>
                               <TableCell>
@@ -326,9 +329,12 @@ export default function AdminDashboard() {
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-slate-900">
-                                {u.name}
-                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <p className="truncate text-sm font-semibold text-slate-900">
+                                  {u.name}
+                                </p>
+                                {u.isDemo && <Badge variant="neutral">Demo</Badge>}
+                              </div>
                               <p className="truncate text-xs text-slate-500">{u.email}</p>
                             </div>
                             <Badge variant={roleCfg.variant} dot>

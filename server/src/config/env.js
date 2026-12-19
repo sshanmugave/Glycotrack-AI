@@ -23,6 +23,37 @@ const config = {
   get clientUrl() {
     return process.env.CLIENT_URL || 'http://localhost:3000';
   },
+  get demoMode() {
+    return String(process.env.DEMO_MODE || 'false').trim().toLowerCase() === 'true';
+  },
+  get demoSeedOnStart() {
+    return String(process.env.DEMO_SEED_ON_START || 'false').trim().toLowerCase() === 'true';
+  },
+  get demoUsers() {
+    return {
+      admin: {
+        name: 'Demo Administrator',
+        email: String(process.env.DEMO_ADMIN_EMAIL || 'demo.admin@glycotrack.com')
+          .trim()
+          .toLowerCase(),
+        password: process.env.DEMO_ADMIN_PASSWORD || '',
+      },
+      doctor: {
+        name: 'Dr. Meera Nair',
+        email: String(process.env.DEMO_DOCTOR_EMAIL || 'demo.doctor@glycotrack.com')
+          .trim()
+          .toLowerCase(),
+        password: process.env.DEMO_DOCTOR_PASSWORD || '',
+      },
+      patient: {
+        name: 'Kavya Menon',
+        email: String(process.env.DEMO_PATIENT_EMAIL || 'demo.patient@glycotrack.com')
+          .trim()
+          .toLowerCase(),
+        password: process.env.DEMO_PATIENT_PASSWORD || '',
+      },
+    };
+  },
 };
 
 const PLACEHOLDER_PATTERNS = ['<username>', '<password>', '<cluster>', '<cluster-url>'];
@@ -80,6 +111,10 @@ function validateEnv() {
       throw new Error('CLIENT_URL must list explicit frontend origin(s) in production, not "*".');
     }
   }
+
+  if (config.demoMode && config.demoSeedOnStart) {
+    validateDemoPasswords();
+  }
 }
 
 /**
@@ -92,9 +127,36 @@ function getAllowedOrigins() {
     .filter(Boolean);
 }
 
+function validateDemoPasswords() {
+  const demo = config.demoUsers;
+  const entries = [
+    ['DEMO_ADMIN_PASSWORD', demo.admin.password],
+    ['DEMO_DOCTOR_PASSWORD', demo.doctor.password],
+    ['DEMO_PATIENT_PASSWORD', demo.patient.password],
+  ];
+
+  const missing = entries.filter(([, pwd]) => !String(pwd || '').trim()).map(([key]) => key);
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing demo password environment variable(s): ${missing.join(', ')}. ` +
+        'Set strong unique passwords when seeding or auto-seeding demo accounts.'
+    );
+  }
+
+  for (const [key, pwd] of entries) {
+    const trimmed = String(pwd).trim();
+    if (trimmed.length < 8 || trimmed === 'password123' || trimmed.includes('replace-with')) {
+      throw new Error(
+        `${key} must be a strong non-default password (at least 8 characters, not a placeholder).`
+      );
+    }
+  }
+}
+
 module.exports = {
   config,
   validateEnv,
+  validateDemoPasswords,
   getAllowedOrigins,
   normalizeOrigin,
 };

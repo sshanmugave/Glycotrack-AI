@@ -20,8 +20,8 @@ exports.updateRequestStatus = asyncHandler(async (req, res) => {
   res.json(request);
 });
 
-exports.getAllDoctors = asyncHandler(async (_req, res) => {
-  const doctors = await requestService.getAllDoctors();
+exports.getAllDoctors = asyncHandler(async (req, res) => {
+  const doctors = await requestService.getAllDoctors(req.user);
   res.json(doctors);
 });
 

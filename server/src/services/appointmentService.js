@@ -15,11 +15,19 @@ async function findAuthorizedAppointment(id, userId) {
     throw new AppError('Access denied. You do not have permission for this appointment.', 403);
   }
 
+  const [actor, patient] = await Promise.all([
+    User.findById(userId).select('isDemo'),
+    User.findById(appt.patientId).select('isDemo'),
+  ]);
+  if (!actor || !patient || Boolean(actor.isDemo) !== Boolean(patient.isDemo)) {
+    throw new AppError('Access denied. Demo accounts can only access synthetic demo records.', 403);
+  }
+
   return appt;
 }
 
 async function create(patientId, payload) {
-  const patient = await User.findById(patientId).select('name');
+  const patient = await User.findById(patientId).select('name isDemo');
   if (!patient) {
     throw new AppError('User not found.', 404);
   }
@@ -28,9 +36,12 @@ async function create(patientId, payload) {
   let doctorName = payload.doctorName ? payload.doctorName.trim() : '';
 
   if (payload.doctorId) {
-    const doctor = await User.findOne({ _id: payload.doctorId, role: 'doctor' }).select('name');
+    const doctor = await User.findOne({ _id: payload.doctorId, role: 'doctor' }).select('name isDemo');
     if (!doctor) {
       throw new AppError('Doctor not found.', 404);
+    }
+    if (Boolean(patient.isDemo) !== Boolean(doctor.isDemo)) {
+      throw new AppError('Demo accounts can only schedule with synthetic demo clinicians.', 403);
     }
 
     const linked = await DoctorPatientRequest.findOne({
@@ -83,8 +94,19 @@ async function getPatientAppointments(patientId, filters = {}) {
 }
 
 async function getDoctorAppointments(doctorId, filters = {}) {
-  const appointments = await Appointment.find({ doctorId }).sort({ date: 1, time: 1 });
-  return splitAndFilterAppointments(appointments, filters);
+  const [doctor, appointments] = await Promise.all([
+    User.findById(doctorId).select('isDemo'),
+    Appointment.find({ doctorId }).populate('patientId', 'isDemo').sort({ date: 1, time: 1 }),
+  ]);
+  const doctorIsDemo = Boolean(doctor?.isDemo);
+  const scoped = appointments.filter(
+    (a) => a.patientId && Boolean(a.patientId.isDemo) === doctorIsDemo
+  );
+  // Restore string/ObjectId shape of patientId in returned documents cleanly
+  scoped.forEach((a) => {
+    a.depopulate('patientId');
+  });
+  return splitAndFilterAppointments(scoped, filters);
 }
 
 async function update(userId, id, payload) {

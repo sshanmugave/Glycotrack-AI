@@ -102,6 +102,11 @@ const userSchema = new mongoose.Schema(
       sparse: true,
       unique: true,
     },
+    isDemo: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
   },
   {
     timestamps: true,

@@ -202,6 +202,7 @@ export default function Navbar({ onMenuClick, title }) {
           <span className="hidden text-slate-400 sm:inline">GlycoTrack</span>
           <span className="hidden text-slate-300 sm:inline">/</span>
           <span className="truncate font-semibold text-slate-900">{title}</span>
+          {user?.isDemo && <Badge variant="teal">Demo Mode</Badge>}
         </div>
       </div>
 

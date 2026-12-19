@@ -11,10 +11,17 @@ const {
   Notification,
 } = require('../models');
 const authService = require('./authService');
+const { config } = require('../config/env');
 const { AppError } = require('../utils/errors');
 
-async function listUsers({ role, search } = {}) {
-  const allUsers = await User.find({}).sort({ createdAt: -1 });
+function getCoreDemoEmails() {
+  const demo = config.demoUsers;
+  return [demo.admin.email, demo.doctor.email, demo.patient.email];
+}
+
+async function listUsers({ role, search } = {}, actingAdmin = null) {
+  const scopeFilter = actingAdmin?.isDemo ? { isDemo: true } : {};
+  const allUsers = await User.find(scopeFilter).sort({ createdAt: -1 });
 
   const stats = {
     total: allUsers.length,
@@ -42,15 +49,43 @@ async function listUsers({ role, search } = {}) {
   };
 }
 
-async function createUser(payload) {
-  const { user } = await authService.createAccount(payload);
+async function createUser(payload, actingAdmin = null) {
+  if (actingAdmin?.isDemo && payload.role === 'admin') {
+    throw new AppError(
+      'Demo administrators can only create demo patient or doctor accounts.',
+      403
+    );
+  }
+
+  const { user } = await authService.createAccount(payload, {
+    forceDemo: Boolean(actingAdmin?.isDemo),
+  });
   return user;
 }
 
-async function updateUser(userId, updates) {
+async function updateUser(userId, updates, actingAdmin = null) {
   const user = await User.findById(userId);
   if (!user) {
     throw new AppError('User not found.', 404);
+  }
+
+  if (actingAdmin?.isDemo && !user.isDemo) {
+    throw new AppError(
+      'Demo administrators cannot access or modify non-demo user accounts.',
+      403
+    );
+  }
+
+  if (
+    actingAdmin?.isDemo &&
+    updates.password &&
+    String(updates.password).trim() &&
+    getCoreDemoEmails().includes(user.email)
+  ) {
+    throw new AppError(
+      'Core evaluator demo account passwords cannot be changed in demo mode.',
+      403
+    );
   }
 
   const nextTargetMin =
@@ -89,7 +124,15 @@ async function updateUser(userId, updates) {
   return user.toJSON();
 }
 
-async function deleteUser(adminId, userId) {
+async function deleteUser(actingAdminOrId, userId) {
+  const adminId =
+    typeof actingAdminOrId === 'object' && actingAdminOrId !== null
+      ? actingAdminOrId.id
+      : actingAdminOrId;
+  const isDemoAdmin = Boolean(
+    typeof actingAdminOrId === 'object' && actingAdminOrId !== null && actingAdminOrId.isDemo
+  );
+
   if (String(adminId) === String(userId)) {
     throw new AppError('You cannot delete your own administrator account.', 400);
   }
@@ -97,6 +140,20 @@ async function deleteUser(adminId, userId) {
   const user = await User.findById(userId);
   if (!user) {
     throw new AppError('User not found.', 404);
+  }
+
+  if (isDemoAdmin && !user.isDemo) {
+    throw new AppError(
+      'Demo administrators cannot access or delete non-demo user accounts.',
+      403
+    );
+  }
+
+  if (isDemoAdmin && getCoreDemoEmails().includes(user.email)) {
+    throw new AppError(
+      'Core evaluator demo accounts cannot be deleted in demo mode. Delete newly created test demo accounts instead.',
+      400
+    );
   }
 
   await Promise.all([

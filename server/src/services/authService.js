@@ -23,7 +23,7 @@ async function generateUniqueDoctorId() {
   return `DOC-${Date.now().toString().slice(-6)}`;
 }
 
-async function register(payload) {
+async function register(payload, options = {}) {
   const email = String(payload.email).trim().toLowerCase();
   const existing = await User.findOne({ email });
   if (existing) {
@@ -45,6 +45,7 @@ async function register(payload) {
     email,
     password: payload.password,
     role,
+    isDemo: Boolean(options.forceDemo),
     phone: payload.phone || '',
     dateOfBirth: payload.dateOfBirth || '',
     gender: payload.gender || '',
@@ -94,6 +95,10 @@ async function login({ email, password }) {
       'Default development demo credentials cannot be used in production.',
       403
     );
+  }
+
+  if (user.isDemo && !config.demoMode) {
+    throw new AppError('Demo access is currently disabled.', 403);
   }
 
   const token = signToken(user);

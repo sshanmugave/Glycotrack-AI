@@ -44,13 +44,22 @@ function calculateGlucoseStats(readings, targetMin = 70, targetMax = 180) {
 }
 
 async function verifyDoctorPatientLink(doctorId, patientId) {
-  const linked = await DoctorPatientRequest.findOne({
-    doctorId,
-    patientId,
-    status: 'approved',
-  });
+  const [doctor, patient, linked] = await Promise.all([
+    User.findById(doctorId).select('role isDemo'),
+    User.findById(patientId).select('role isDemo'),
+    DoctorPatientRequest.findOne({
+      doctorId,
+      patientId,
+      status: 'approved',
+    }),
+  ]);
+
   if (!linked) {
     throw new AppError('You are not linked to this patient.', 403);
+  }
+
+  if (!doctor || !patient || Boolean(doctor.isDemo) !== Boolean(patient.isDemo)) {
+    throw new AppError('Access denied. Demo accounts can only access synthetic demo records.', 403);
   }
 }
 
