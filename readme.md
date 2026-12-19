@@ -1,13 +1,32 @@
 # GlycoTrack-AI
 
-**Repository:** https://github.com/sshanmugave/Glycotrack-AI  
-**Live Frontend (Vercel):** https://glycotrack-ai.vercel.app  
-**Backend API (Render):** https://glycotrack-ai-backend.onrender.com  
-**Evaluator Demo Access:** See [Evaluator Demo Login Instructions & Credentials](#evaluator-demo-login-instructions--credentials)
+**GitHub Repository:** https://github.com/sshanmugave/Glycotrack-AI  
+**Live Application (Vercel):** https://glycotrack-ai.vercel.app  
+**Backend Health Check (Render):** https://glycotrack-ai-backend.onrender.com/api/health
 
-GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) diabetes self-management web application designed to help users organize, track, and visualize their daily health logs, medications, physical activities, doctor appointments, personal health notes, and educational trend summaries.
+GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) diabetes self-management and clinician coordination platform built to help users organize daily health logs, medications, physical activities, doctor appointments, personal health notes, and educational trend summaries.
 
 > **Important Disclaimer:** GlycoTrack-AI is an informational self-tracking and organization platform only. It is **not** a medical device and does not provide medical diagnoses, clinical thresholds, prescriptions, or treatment advice. Always consult a qualified healthcare professional for medical decisions.
+
+---
+
+## Live Demo Access for Evaluators
+
+Dedicated, isolated demo accounts (`isDemo: true`) are live on the deployed application using purely **synthetic sample data**. These demo accounts are intended exclusively for evaluator testing and are blocked from viewing or modifying any real user or patient records. **Do not enter real personal or patient information.**
+
+| Role | Portal Route | Email | Password | Demo Scope & Data |
+| --- | --- | --- | --- | --- |
+| **Demo Admin** | `/admin` | `demo.admin@glycotrack.com` | `EvalAdmin@Glyco26` | Scoped strictly to `isDemo: true` accounts; can create/edit/delete temporary demo users (`403` on real users or core demo password changes) |
+| **Demo Doctor** | `/doctor` | `demo.doctor@glycotrack.com` | `EvalDoctor@Glyco26` | `Dr. Meera Nair` (`DOC-DEMO1`); linked only to synthetic Demo Patient (`Kavya Menon`), clinical notes, alerts & appointments |
+| **Demo Patient** | `/` | `demo.patient@glycotrack.com` | `EvalPatient@Glyco26` | `Kavya Menon`; pre-populated with 7 days of synthetic glucose readings, meals, meds, activities, health notes, appointments & PDF export |
+
+### How to Sign In as an Evaluator
+1. Open the live application: **https://glycotrack-ai.vercel.app**
+2. Navigate to the login page (**https://glycotrack-ai.vercel.app/login**).
+3. Enter the email and password for any role above (**Demo Admin**, **Demo Doctor**, or **Demo Patient**) — note the subtle `Demo Mode` badge in the top navigation bar.
+4. Click your profile menu in the top-right bar → **Logout** before signing in with a different demo role.
+
+> **Security Isolation Note:** Demo passwords are configured via backend environment variables (`DEMO_ADMIN_PASSWORD`, `DEMO_DOCTOR_PASSWORD`, `DEMO_PATIENT_PASSWORD`, never hardcoded in source files), and demo logins/tokens can be turned off immediately by setting `DEMO_MODE=false`.
 
 ---
 
@@ -15,7 +34,7 @@ GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) 
 
 1. [Project Overview](#1-project-overview)
 2. [Problem Statement](#2-problem-statement)
-3. [Features](#3-features)
+3. [Features & User Roles](#3-features--user-roles)
 4. [Technology Stack](#4-technology-stack)
 5. [System Architecture](#5-system-architecture)
 6. [Project Folder Structure](#6-project-folder-structure)
@@ -26,9 +45,9 @@ GlycoTrack-AI is a full-stack **MERN** (MongoDB, Express.js, React.js, Node.js) 
 11. [API Endpoint Documentation](#11-api-endpoint-documentation)
 12. [Testing Instructions](#12-testing-instructions)
 13. [Screenshots](#13-screenshots)
-14. [Known Limitations](#14-known-limitations)
+14. [Security Notes & Known Limitations](#14-security-notes--known-limitations)
 15. [Future Improvements](#15-future-improvements)
-16. [AI Development Disclosure & Code0 Status](#16-ai-development-disclosure--code0-status)
+16. [CodeZero AI Usage & Documentation](#16-codezero-ai-usage--documentation)
 17. [Production Deployment Guide (Atlas, Render & Vercel)](#17-production-deployment-guide-atlas-render--vercel)
 
 ---
@@ -50,7 +69,14 @@ GlycoTrack-AI addresses this by offering a structured, role-aware MERN platform 
 
 ---
 
-## 3. Features
+## 3. Features & User Roles
+
+### Role-Based Access Architecture
+- **Admin (`/admin`)**: Centralized account provisioning portal. Creates, searches, filters, edits, and deletes Patient and Doctor accounts (`POST`/`PUT`/`DELETE /api/admin/users`); public self-registration (`/api/auth/register`) is disabled (`403 Forbidden`) and self-deletion is blocked.
+- **Doctor (`/doctor`)**: Reviews patient link requests, monitors authorized linked patients' blood glucose charts/stats, writes clinician notes, receives critical-range alerts, manages consultations, exports authorized patient PDF reports, and initiates Jitsi telemedicine calls.
+- **Patient (`/`)**: Self-tracks blood glucose, meals, medications, physical activities, personal health notes, and personal/linked appointments; views educational insights, custom date-range analytics, and exports PDF reports.
+
+### Core Platform Features
 
 - **Admin Provisioning & Role Protection**: Admin-exclusive creation, editing, and removal of Patient and Doctor accounts via `/admin` (`POST /api/admin/users`); public self-registration (`/api/auth/register`) is disabled (`403 Forbidden`), with bcrypt password hashing, JWT Bearer authentication, login/logout, session hydration, and role-guarded routes for Admin, Doctor, and Patient portals.
 - **User Profile & Preferences**: View and update personal details (`name`, `phone`, `dateOfBirth`, `gender`, `diabetesType`, doctor `specialization`/`hospitalName`), personal glucose target range (`targetMin`–`targetMax`), language toggle (`en` / `ta`), and reminder preferences.
@@ -121,8 +147,7 @@ Glycotrack-AI/
 ├── .github/workflows/ci.yml
 ├── docs/
 │   └── demo/
-│       ├── screenshots/       # Demo screenshots (.gitkeep until captured)
-│       └── video/             # Demo walkthrough video (.gitkeep until uploaded)
+│       └── screenshots/       # Verified live application screenshots (PNG)
 ├── client/
 │   ├── vercel.json
 │   ├── .env.example
@@ -254,23 +279,8 @@ npm --prefix server run seed:demo -- --reset
 ```
 > *Note:* Demo passwords are never hardcoded in source code; they are supplied strictly via environment variables (`DEMO_*_PASSWORD`). Setting `DEMO_MODE=false` immediately blocks all demo account logins and active demo JWT tokens.
 
-### Evaluator Demo Login Instructions & Credentials
-The three dedicated accounts below were provisioned into MongoDB Atlas (`glycotrack_ai`) with purely synthetic sample records and verified end-to-end. All three accounts carry `isDemo: true` isolation:
-- **Demo Admin (`/admin`)** only views and manages `isDemo: true` accounts, can create/edit/delete temporary demo patient/doctor accounts, and is blocked (`403`) from viewing, modifying, or deleting real non-demo users or core evaluator logins.
-- **Demo Doctor (`/doctor`)** is linked exclusively to the synthetic Demo Patient (`Kavya Menon`), viewing synthetic readings, appointments, clinical notes, and alerts without access to real patient data.
-- **Demo Patient (`/`)** contains 7 days of pre-populated synthetic glucose, meal, medication, activity, health note, and appointment logs, plus PDF export and a doctor directory scoped solely to synthetic demo clinicians (`Dr. Meera Nair`, `DOC-DEMO1`).
-
-| Role | Portal Route | Email | Password |
-| --- | --- | --- | --- |
-| **Demo Admin** | `/admin` | `demo.admin@glycotrack.com` | `EvalAdmin@Glyco26` |
-| **Demo Doctor** | `/doctor` | `demo.doctor@glycotrack.com` | `EvalDoctor@Glyco26` |
-| **Demo Patient** | `/` | `demo.patient@glycotrack.com` | `EvalPatient@Glyco26` |
-
-**How to test:**
-1. Open https://glycotrack-ai.vercel.app/login (or `http://localhost:3000/login` locally; requires `DEMO_MODE=true` configured on the backend).
-2. Sign in with any credential pair above (`Demo Admin`, `Demo Doctor`, or `Demo Patient`).
-3. Verify each dashboard (`Demo Mode` indicator badge in the navbar), CRUD/filter flows, PDF export, and role isolation.
-4. Click your profile menu in the top bar → **Logout** before switching to another demo role.
+**Evaluator Demo Mode in Production / Local Environments**
+Use the verified synthetic evaluator accounts listed in [Live Demo Access for Evaluators](#live-demo-access-for-evaluators). Never test with real patient information inside demo accounts.
 
 **Run Backend (Terminal 1)**
 ```bash
@@ -441,31 +451,44 @@ npm --prefix client run build
 
 ## 13. Screenshots
 
-Visual media slots are prepared under [`docs/demo/screenshots/`](./docs/demo/screenshots/) and [`docs/demo/video/`](./docs/demo/video/) (currently containing `.gitkeep` placeholders until real captures are recorded):
+The screenshots below were captured from the live deployed application ([https://glycotrack-ai.vercel.app](https://glycotrack-ai.vercel.app)) using the isolated synthetic evaluator demo accounts (`Demo Mode`).
 
-- **Login Screen** (`docs/demo/screenshots/login.png`) — *Pending capture*
-- **Admin Dashboard** (`docs/demo/screenshots/admin-dashboard.png`) — *Pending capture*
-- **Doctor Dashboard** (`docs/demo/screenshots/doctor-dashboard.png`) — *Pending capture*
-- **Patient Dashboard** (`docs/demo/screenshots/patient-dashboard.png`) — *Pending capture*
+### Login Screen
+![GlycoTrack-AI Login](./docs/demo/screenshots/login.png)
 
-### Demo Video Walkthrough
-- **Demo Video Link:** *Pending — No demo video has been recorded or uploaded yet (`docs/demo/video/`).*
+### Admin Console — User Provisioning & Directory
+![Admin Dashboard](./docs/demo/screenshots/admin-dashboard.png)
 
-To inspect the running application interface directly right now:
-- **Deployed Frontend:** https://glycotrack-ai.vercel.app
-- **Local Development:** Follow Sections 8–10 and open `http://localhost:3000/login` in your browser.
+### Admin Account Creation Modal (Patient & Doctor Provisioning)
+![Admin Create Account Modal](./docs/demo/screenshots/admin-create-user.png)
+
+### Doctor Overview Dashboard
+![Doctor Dashboard](./docs/demo/screenshots/doctor-dashboard.png)
+
+### Doctor Appointments & Telemedicine Queue
+![Doctor Appointments](./docs/demo/screenshots/doctor-appointments.png)
+
+### Patient Dashboard — Metrics, Trend Chart & Medications
+![Patient Dashboard](./docs/demo/screenshots/patient-dashboard.png)
+
+### Patient Appointments & Provider Linking
+![Patient Appointments](./docs/demo/screenshots/appointments.png)
+
+### Health Summary & Printable PDF Reports
+![Health Summary & Export](./docs/demo/screenshots/health-reports.png)
 
 ---
 
-## 14. Known Limitations
+## 14. Security Notes & Known Limitations
 
-- **Database Configuration Required for `npm --prefix server start`**: `server/.env` must be populated with a real MongoDB Atlas SRV URI (or local `mongod` URI) and a non-placeholder `JWT_SECRET`. Placeholder URIs containing `<username>`/`<cluster>` fail startup validation intentionally.
-- **No Refresh Token Rotation or Email Verification**: Authentication uses a single 7-day JWT stored in `localStorage` without email verification or password reset emails.
-- **Daily Medication Schedule Entries**: Medications are logged per scheduled date entry rather than auto-generating recurring future calendar rows via a background cron job.
-- **Image Uploads Stored Inline**: Optional meal photos are stored as bounded base64 strings in MongoDB (`<= 2MB`) rather than external object storage (e.g., S3 / Cloudinary).
-- **Video Consultations**: Telemedicine video calls embed external Jitsi Meet (`meet.jit.si`) rooms via iframe and require internet access and browser camera/microphone permissions.
-- **Automated Frontend Component Tests & Live Browser Automation**: Automated test coverage currently covers the Express/MongoDB backend APIs (`Jest` + `Supertest`, `34/34` tests across 5 suites); interactive frontend UI tests and automated Chrome screenshots are not included in this repository.
-- **Code0 Assessment Activity Requirement**: Genuine Code0 VS Code extension activities (`3–5` required) have not been verified/completed (`0` completed). See Section 16 and [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md).
+- **Role & Ownership Enforcement**: Every API endpoint enforces JWT verification (`authMiddleware` validates active DB users), strict role gating (`roleMiddleware`), `ObjectId` ownership isolation, and bidirectional `isDemo` boundaries so demo accounts cannot read or alter real users or real patient records.
+- **Database Configuration Required for `npm --prefix server start`**: `server/.env` must contain a valid MongoDB Atlas SRV URI and strong non-placeholder `JWT_SECRET`. Placeholder URIs fail startup validation intentionally.
+- **No Refresh Token Rotation or Email Verification**: Authentication uses a 7-day Bearer JWT without outbound SMTP password-reset emails or `HttpOnly` refresh cookies.
+- **Daily Medication Schedule Entries**: Medications are logged per scheduled date entry rather than auto-generating recurring future calendar rows via background cron jobs.
+- **Image Uploads Stored Inline**: Optional meal photos are stored as bounded base64 strings in MongoDB (`<= 2MB`) rather than external object storage.
+- **Telemedicine Calls**: Consultation rooms embed external Jitsi Meet (`meet.jit.si`) iframes requiring network access and browser camera/microphone permissions.
+- **Automated Frontend Component Tests**: Automated test coverage currently targets the Express/MongoDB backend APIs (`Jest` + `Supertest`, `34/34` tests across `5` suites) alongside `vite build` verification; interactive React Testing Library / Playwright suites are planned for future iterations.
+- **CodeZero Assessment Target**: `1` genuine CodeZero VS Code extension session is verified (`Analyze GlycoTrack-AI codebase for assessment`), while additional sessions (`3–5` total expected) remain incomplete; see Section 16 and [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md).
 
 ---
 
@@ -479,11 +502,10 @@ To inspect the running application interface directly right now:
 
 ---
 
-## 16. AI Development Disclosure & Code0 Status
+## 16. CodeZero AI Usage & Documentation
 
-- **Documented AI-Assisted Engineering Work:** See [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md) for a factual record of the IDE coding-agent work performed on this project (layered backend refactoring, Mongoose models, JWT + bcrypt + RBAC admin provisioning pipeline, UI redesign, cleanup, and deployment configuration).
-- **Independently Reviewed & Verified Work:** Backend API contracts, data isolation, privilege-escalation guards, demo-scope isolation, and validation were independently verified by automated Jest + Supertest suites (`34/34` passing), the React production build (`npm --prefix client run build`), MongoDB Atlas health/seeding verification, and manual owner Chrome login testing across Admin, Doctor, and Patient accounts.
-- **Code0 VS Code Extension Requirement (Incomplete):** Genuine usage of the **Code0 VS Code extension** has **not** been verified in this workspace (`0` verified Code0 activities). Other AI tooling used during development is **not** represented as Code0, and the assessment's `3–5` Code0 activity requirement currently remains **incomplete**.
+- **CodeZero Activity Documentation:** See [CODE0-AI-ACTIVITIES.md](./CODE0-AI-ACTIVITIES.md) for the factual AI assistance log covering both IDE agent implementation and CodeZero VS Code extension evidence (`1` verified CodeZero static audit activity: *"Analyze GlycoTrack-AI codebase for assessment"*). Separate formatted Word/PDF evidence deliverables (`codezero document.docx` / `codezero document.pdf`) are maintained locally outside source version control.
+- **Independently Verified Engineering Baseline:** Backend API contracts, data isolation, privilege-escalation guards, demo-scope isolation, and input validation are verified via `5` Jest + Supertest suites (`34/34` passing), the Vite React production build (`npm --prefix client run build`), MongoDB Atlas seeding/connectivity checks, and live end-to-end evaluator demo testing across Admin, Doctor, and Patient logins.
 
 ### End-to-End Role Workflows
 1. **System Admin (`/admin`)**: Signs in at `/login` → views user directory and counts → creates/edits Patient & Doctor accounts (`POST`/`PUT /api/admin/users`) → removes accounts safely with cascading data cleanup (self-deletion blocked).

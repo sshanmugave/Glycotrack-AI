@@ -6,15 +6,16 @@ This document provides an honest, verifiable record of AI-assisted engineering w
 
 ---
 
-## Code0 VS Code Extension Status: INCOMPLETE (`0` Verified Activities)
+## Code0 VS Code Extension Status: PARTIAL (`1` Evidenced Activity of `3–5`)
 
 - **Assessment Expectation:** `3–5` genuine development activities completed using the **Code0 VS Code extension**.
-- **Verified Code0 Activities Completed:** **`0`**
-- **Verification Status:** Code0 VS Code extension usage has **not** been verified during the completed work on this repository, and the Code0 activity requirement therefore remains **incomplete**.
-- **Note on `.openrouter-pkce`:** A local `.openrouter-pkce` session file existed outside version control (excluded via `.gitignore`). Its presence does not constitute verified Code0 VS Code extension activities, prompts, or outputs.
+- **Verified Code0 Activities Evidenced:** **`1`**
+  1. **Activity 1 — Static Codebase Audit (`Analyze GlycoTrack-AI codebase for assessment`):** Executed inside the CodeZero VS Code extension panel (`Agent: Code-Zero`, `OpenRouter • free`, `glycotrack-ai`, `Read 3 files`) producing a structured assessment covering MERN architecture (`client/`, `server/`, Mongoose models, API routes), coding/validation standards (`express-validator`, `applyStandardTransform`, `errorHandler`), security & privacy observations (rate limiting, CSP, JWT lifetime, CORS, linking), validation gaps, and prioritized improvement recommendations (tracked as pending enhancements unless already safeguarded in baseline source). *(Visual evidence captured locally and preserved outside the Git repository in `codezero document.docx`.)*
+- **Remaining Gap:** Additional Code0 sessions (`2–4` more activities to reach `3–5`) have not been verified in this workspace.
+- **Note on `.openrouter-pkce`:** A local `.openrouter-pkce` session file existed outside version control (excluded via `.gitignore`). Only the verified session evidenced in the CodeZero VS Code screenshot above is counted here.
 
-### How to Complete Genuine Code0 Activities (When Ready)
-If you install and sign into the **Code0 VS Code extension** in your local VS Code IDE, you can genuinely execute `3–5` real tasks (for example: reviewing Mongoose indexes, adding React component tests, inspecting accessibility attributes, or optimizing bundle chunking), verify the resulting edits/tests yourself, and append factual summaries of those verified sessions below.
+### How to Complete Remaining Code0 Activities (Optional)
+If you run `2–4` additional real sessions inside the **Code0 VS Code extension** (for example: reviewing Mongoose indexes, adding React component tests, inspecting accessibility attributes, or adding Express rate limiting), verify the resulting edits/tests yourself and append factual summaries below.
 
 ---
 
